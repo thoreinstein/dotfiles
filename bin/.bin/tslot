@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+#
+# tslot - number tmux sessions 1-9 so AeroSpace can jump to one with a single key.
+#
+# Usage:
+#   tslot assign <session>   give a session the lowest free slot (tmux session-created hook)
+#   tslot sync               assign every live session, most recently attached first
+#   tslot get <session>      print the session's slot, or nothing
+#   tslot go <1-9|home|dotfiles>
+#                            focus Ghostty's workspace (T) and switch tmux to that session
+#
+# Slots live in $XDG_STATE_HOME/tslot/slots ("<n>\t<name>") so resurrect's restore gets the
+# same numbers back. A slot frees lazily: one whose session is gone, and isn't in the last
+# resurrect save waiting to come back, is free for a new session.
+# There is no session-closed hook on purpose: it also fires on kill-server, which would wipe
+# every slot at shutdown.
+#
+# Environment:
+#   TSLOT_AEROSPACE   aerospace binary (default: aerospace); tests stub it
+
+set -euo pipefail
+
+PINNED_HOME="home"
+PINNED_DOTFILES="dotfiles [dotfiles]"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tslot"
+STATE="$STATE_DIR/slots"
+LOCK="$STATE_DIR/slots.lock"
+# Sessions resurrect will bring back; their slots stay reserved while they are down.
+RESURRECT_LAST="$HOME/.local/share/tmux/resurrect/last"
+AEROSPACE="${TSLOT_AEROSPACE:-aerospace}"
+
+usage() {
+  echo "usage: tslot assign <session> | sync | get <session> | go <1-9|home|dotfiles>" >&2
+  exit 2
+}
+
+live() { tmux has-session -t "=$1" 2>/dev/null; }
+
+pinned() { [[ "$1" == "$PINNED_HOME" || "$1" == "$PINNED_DOTFILES" ]]; }
+
+# ENVIRON, not awk -v, so backslashes in names are taken literally.
+slot_of() {
+  [[ -f "$STATE" ]] || return 0
+  key="$1" awk -F'\t' '$2 == ENVIRON["key"] { print $1; exit }' "$STATE"
+}
+
+name_of() {
+  [[ -f "$STATE" ]] || return 0
+  key="$1" awk -F'\t' '$1 == ENVIRON["key"] { sub(/^[^\t]*\t/, ""); print; exit }' "$STATE"
+}
+
+# flock serialises hooks that fire together during a restore. The kernel drops the lock when
+# the process dies, so a killed run can't leave it stuck.
+lock() {
+  mkdir -p "$STATE_DIR"
+  exec 9>"$LOCK"
+  flock 9
+}
+
+unlock() { exec 9>&-; }
+
+# In the last resurrect save, so it is due back after a restart.
+pending() {
+  [[ -f "$RESURRECT_LAST" ]] || return 1
+  key="$1" awk -F'\t' '$1 == "pane" && $2 == ENVIRON["key"] { found = 1; exit } END { exit !found }' "$RESURRECT_LAST"
+}
+
+assign() {
+  local name="$1" n holder i tmp
+  pinned "$name" && return 0
+  lock
+  n=$(slot_of "$name")
+  if [[ -z "$n" ]]; then
+    for i in 1 2 3 4 5 6 7 8 9; do
+      holder=$(name_of "$i")
+      if [[ -z "$holder" ]] || { ! live "$holder" && ! pending "$holder"; }; then
+        n=$i
+        break
+      fi
+    done
+    if [[ -z "$n" ]]; then
+      unlock
+      return 0
+    fi
+    tmp=$(mktemp "$STATE.XXXXXX")
+    { grep -v "^$n"$'\t' "$STATE" 2>/dev/null || true; printf '%s\t%s\n' "$n" "$name"; } >"$tmp"
+    mv "$tmp" "$STATE"
+  fi
+  unlock
+  tmux set-option -t "=$name:" @slot "$n" 2>/dev/null || true
+}
+
+sync_all() {
+  local name
+  while IFS= read -r name; do
+    assign "$name"
+  done < <(tmux list-sessions -F '#{session_last_attached} #S' 2>/dev/null | sort -rn | cut -d' ' -f2- || true)
+}
+
+go() {
+  local name="" dir="" client
+  case "$1" in
+    [1-9]) name=$(name_of "$1") ;;
+    home) name=$PINNED_HOME dir=$HOME ;;
+    dotfiles) name=$PINNED_DOTFILES dir=$HOME/src/thoreinstein/dotfiles ;;
+    *) usage ;;
+  esac
+  "$AEROSPACE" workspace T
+  # Never start the server from here: it would inherit AeroSpace's bare launchd environment,
+  # and so would every pane continuum restores into it.
+  if [[ -n "$dir" ]] && tmux info >/dev/null 2>&1 && ! live "$name"; then
+    tmux new-session -d -s "$name" -c "$dir"
+  fi
+  [[ -n "$name" ]] && live "$name" || return 0
+  client=$({ tmux list-clients -F '#{client_activity} #{client_name}' 2>/dev/null || true; } | sort -rn | head -1 | cut -d' ' -f2-)
+  [[ -n "$client" ]] || return 0
+  tmux switch-client -c "$client" -t "=$name"
+}
+
+case "${1:-}" in
+  assign) [[ $# -eq 2 ]] || usage; assign "$2" ;;
+  sync) sync_all ;;
+  get) [[ $# -eq 2 ]] || usage; slot_of "$2" ;;
+  go) [[ $# -eq 2 ]] || usage; go "$2" ;;
+  *) usage ;;
+esac

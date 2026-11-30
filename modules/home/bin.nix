@@ -48,6 +48,11 @@
       text = builtins.readFile ../../bin/.bin/ts;
     })
     (pkgs.writeShellApplication {
+      name = "tslot";
+      runtimeInputs = with pkgs; [ tmux coreutils gnugrep gawk flock ];
+      text = builtins.readFile ../../bin/.bin/tslot;
+    })
+    (pkgs.writeShellApplication {
       name = "weekly";
       runtimeInputs = [ pkgs.sqlite ];
       text = builtins.readFile ../../bin/.bin/weekly;

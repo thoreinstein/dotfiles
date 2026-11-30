@@ -16,16 +16,18 @@ let
   '';
 
   # Fuzzy-pick an open session, most recently used first, previewing its active pane.
-  # ctrl-x kills the highlighted session and reloads the list.
+  # Each line shows the session's tslot number (alt-<n> in AeroSpace) before its name,
+  # tab-separated; {2} is the name. ctrl-x kills the highlighted session and reloads the list.
   sessionPicker = pkgs.writeShellScript "tmux-session-picker" ''
     current=$(tmux display-message -p '#S')
-    list="tmux list-sessions -F '#{session_last_attached} #S' | sort -rn | cut -d' ' -f2- | grep -vxF '$current'"
+    list="tmux list-sessions -F '#{session_last_attached}''\t#{?@slot,#{@slot}, }''\t#S' | sort -rn | cut -f2- | awk -F'\t' -v c='$current' '\$2 != c'"
     session=$(eval "$list" \
       | ${pkgs.fzf}/bin/fzf --tmux 80%,70% --layout=reverse --prompt='Session > ' \
+          --delimiter='\t' --with-nth=1,2 \
           --header 'ctrl-x: kill session' \
-          --bind "ctrl-x:execute-silent(tmux kill-session -t \"=\"{})+reload($list)" \
-          --preview 'tmux capture-pane -ep -t "="{}:' --preview-window=right,60%) || exit 0
-    tmux switch-client -t "=$session"
+          --bind "ctrl-x:execute-silent(tmux kill-session -t \"=\"{2})+reload($list)" \
+          --preview 'tmux capture-pane -ep -t "="{2}:' --preview-window=right,60%) || exit 0
+    tmux switch-client -t "=''${session#*''\t}"
   '';
 in
 {
@@ -60,6 +62,8 @@ in
           set -g @rose_pine_show_pane_directory 'off'
           set -g @rose_pine_default_window_behavior 'on'
           set -g @rose_pine_status_right_prepend_section '#(now-playing) '
+          # tslot number (AeroSpace alt-<n>) of the current session, if it has one.
+          set -g @rose_pine_status_left_prepend_section '#{?@slot,#{@slot} ,}'
         '';
       }
       {
@@ -93,6 +97,11 @@ in
       bind -r f run-shell "ts"
       bind s run-shell "${sessionPicker}"
       bind S choose-tree -Zs
+
+      # Number sessions 1-9 for AeroSpace alt-<n> (see bin/.bin/tslot). Every new session gets
+      # one, whoever creates it (ts, wb, resurrect). sync backfills sessions that predate this.
+      set-hook -g session-created 'run-shell -b "tslot assign #{q:hook_session_name}"'
+      run-shell -b 'tslot sync'
 
       # Turn on extended keys support
       set -g extended-keys on

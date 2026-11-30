@@ -112,7 +112,7 @@
             in
             pkgs.runCommand "script-tests"
               {
-                nativeBuildInputs = with pkgs; [ bash git jq gnugrep gnused coreutils ];
+                nativeBuildInputs = with pkgs; [ bash git jq gnugrep gnused coreutils gawk tmux flock ];
               } ''
               mkdir -p test-bin
               cp ${./bin/.bin/ts} test-bin/ts
@@ -124,6 +124,9 @@
               cp ${./bin/.bin/claude-work-guard} test-bin/claude-work-guard
               cp ${./bin/.bin/test_claude_work_guard.sh} test-bin/test_claude_work_guard.sh
               bash test-bin/test_claude_work_guard.sh
+              cp ${./bin/.bin/tslot} test-bin/tslot
+              cp ${./bin/.bin/test_tslot.sh} test-bin/test_tslot.sh
+              bash test-bin/test_tslot.sh
               touch $out
             '';
 
