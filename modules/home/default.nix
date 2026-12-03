@@ -1,6 +1,7 @@
 { username, homeDirectory, ... }:
 {
   imports = [
+    ./antigravity.nix
     ./atuin.nix
     ./bat.nix
     ./bin.nix

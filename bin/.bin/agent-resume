@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# agent-resume - Resume the last Claude Code or pi session started in this
-# tmux session, e.g. after tmux-resurrect brings the tmux session back.
+# agent-resume - Resume the last Antigravity, Claude Code, or pi session started
+# in this tmux session, e.g. after tmux-resurrect brings the tmux session back.
 #
-# The agents record their own session as they start (Claude's SessionStart
-# hook, pi's agent-resume.ts extension), keyed by tmux session name:
+# The agents record their own session as they start (Antigravity's and Claude's
+# SessionStart hooks, pi's agent-resume.ts extension), keyed by tmux session name:
 #
-#   agent-resume record <claude|pi> <session id or file> <cwd>
+#   agent-resume record <agy|claude|pi> <session id or file> <cwd>
 #
 # Usage: agent-resume
 
@@ -44,6 +44,7 @@ fi
 
 cd "$dir"
 case "$agent" in
+  agy) exec agy --resume "$id" ;;
   claude) exec claude --resume "$id" ;;
   pi) exec pi --session "$id" ;;
   *)

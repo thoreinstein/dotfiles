@@ -1,40 +1,87 @@
 #!/usr/bin/env bash
 #
-# claude-work-guard - Claude Code PreToolUse hook.
+# claude-work-guard - Claude Code and Antigravity PreToolUse hook.
 #
-# Claude Code must not read work data. Work sessions run in pi. This denies
+# Personal agents must not read work data. Work sessions run in pi. This denies
 # the paths by which work content in engram and the Obsidian vault could reach
-# a Claude session:
+# a Claude Code or Antigravity session:
 #
 #   engram   a `project` argument that is not a personal project, all_projects,
 #            lookups by id (no project to check), and any call made from a
 #            directory under ~/src/forgecloud
 #   vault    notes under engram/ and working/ unless the folder is personal,
 #            and everything under ForgeRock/;
-#            applies to the obsidian-mcp tools, Read/Edit/Write/Grep/Glob and
-#            paths named in Bash commands
-#   forgecloud  any file path or Bash command under ~/src/forgecloud
+#            applies to the obsidian-mcp tools, file/search tools and paths
+#            named in shell commands
+#   forgecloud  any file path or shell command under ~/src/forgecloud
 #
 # The personal lists below are allowlists, so a new work project is blocked
 # until someone adds it. Search results from obsidian_rag_query can still
 # surface work notes; that needs a server-side filter in obsidian-mcp.
 #
-# Reads the hook JSON ({tool_name, tool_input, cwd}) on stdin. A deny decision
-# on stdout blocks the call; no output lets it through.
+# Reads the hook JSON on stdin: Claude Code ({tool_name, tool_input, cwd}) or
+# Antigravity ({toolCall: {name, args}, cwd, workspacePaths}).
 
 set -euo pipefail
 
-PERSONAL_ENGRAM_PROJECTS="dotfiles obsidian-mcp gemini-obsidian obsidian-backup workbench thoreinstein .claude .pi jimmyers myers pi-obsidian second_brain wiki"
+PERSONAL_ENGRAM_PROJECTS="dotfiles obsidian-mcp gemini-obsidian obsidian-backup workbench thoreinstein .claude .gemini .pi jimmyers myers pi-obsidian second_brain wiki"
 PERSONAL_VAULT_ENGRAM="dotfiles gemini-obsidian jimmyers myers obsidian-backup obsidian-mcp workbench thoreinstein"
 PERSONAL_VAULT_WORKING="dotfiles-nix finances health obsidian-mcp workbench"
 
 input="$(cat)"
-tool="$(jq -r '.tool_name // ""' <<<"$input")"
-cwd="$(jq -r '.cwd // ""' <<<"$input")"
+if ! agy="$(jq -r 'if type == "object" then has("toolCall") else error("not an object") end' <<<"$input" 2>/dev/null)"; then
+  # Unknown payload: fail closed. Exit 2 blocks in Claude Code; agy reads the JSON.
+  echo '{"decision":"deny","reason":"Denied by claude-work-guard: unreadable hook payload"}'
+  echo "claude-work-guard: unreadable hook payload" >&2
+  exit 2
+fi
+
+if [[ "$agy" == "true" ]]; then
+  # Hook tool names are agy step types (lowercased, CORTEX_STEP_TYPE_ stripped),
+  # so an MCP call arrives as mcp_tool and a file read as view_file. Arg keys are
+  # read in PascalCase, camelCase and snake_case.
+  raw_tool="$(jq -r '.toolCall.name // "" | ascii_downcase' <<<"$input")"
+  cwd="$(jq -r '.cwd // .workspacePaths[0] // ""' <<<"$input")"
+  args="$(jq -c '.toolCall.args // {} | if type == "string" then (fromjson? // {}) else . end' <<<"$input")"
+  arg() { jq -r --arg a "$1" --arg b "$2" --arg c "$3" '.[$a] // .[$b] // .[$c] // ""' <<<"$args"; }
+  case "$raw_tool" in
+    mcp_tool | call_mcp_tool)
+      tool="mcp__$(arg ServerName serverName server_name)__$(arg ToolName toolName tool_name)"
+      tool_input="$(jq -c '(.Arguments // .arguments // {}) | if type == "string" then (fromjson? // {}) elif type == "object" then . else {} end' <<<"$args")"
+      ;;
+    read_resource)
+      tool="mcp__$(arg ServerName serverName server_name)__read_resource"
+      tool_input="$(jq -cn --arg p "$(arg Uri uri URI)" '{path: $p}')"
+      ;;
+    run_command | shell_exec)
+      tool="Bash"
+      tool_input="$(jq -c '{command: (.CommandLine // .commandLine // .command_line // .command // .Command // .cmd // ""), cwd: (.Cwd // .cwd // .cwd_path // "")}' <<<"$args")"
+      ;;
+    *)
+      tool="agy_other"
+      tool_input="$args"
+      ;;
+  esac
+else
+  tool="$(jq -r '.tool_name // ""' <<<"$input")"
+  tool_input="$(jq -c '.tool_input // {}' <<<"$input")"
+  cwd="$(jq -r '.cwd // ""' <<<"$input")"
+fi
+
+allow() {
+  # No opinion, not an approval: agy's own permission prompts still apply.
+  [[ "$agy" == "true" ]] && echo '{}'
+  exit 0
+}
 
 deny() {
-  jq -n --arg reason "Denied by claude-work-guard: $1. Claude Code does not read work data; use pi for work tasks." \
-    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
+  if [[ "$agy" == "true" ]]; then
+    jq -n --arg reason "Denied by claude-work-guard: $1. Antigravity does not read work data; use pi for work tasks." \
+      '{decision: "deny", reason: $reason}'
+  else
+    jq -n --arg reason "Denied by claude-work-guard: $1. Claude Code does not read work data; use pi for work tasks." \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
+  fi
   exit 0
 }
 
@@ -85,31 +132,57 @@ case "$tool" in
         ;;
     esac
     forgecloud_path "$cwd" && deny "engram call from a work directory"
-    [[ "$(jq -r '.tool_input.all_projects // false' <<<"$input")" == "true" ]] && deny "all_projects reaches work memories"
-    project="$(jq -r '.tool_input.project // .tool_input.expected_project // ""' <<<"$input")"
+    [[ "$(jq -r '.all_projects // false' <<<"$tool_input")" == "true" ]] && deny "all_projects reaches work memories"
+    project="$(jq -r '.project // .expected_project // ""' <<<"$tool_input")"
     if [[ -n "$project" ]] && ! in_list "$project" "$PERSONAL_ENGRAM_PROJECTS"; then
       deny "engram project '$project' is not a personal project"
     fi
-    forgecloud_path "$(jq -r '.tool_input.cwd // ""' <<<"$input")" && deny "engram call aimed at a work directory"
+    forgecloud_path "$(jq -r '.cwd // ""' <<<"$tool_input")" && deny "engram call aimed at a work directory"
     ;;
 
   mcp__obsidian-mcp__*)
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
       vault_blocked "$p" && deny "vault path '$p' is work content"
-    done < <(jq -r '.tool_input | [.file_path, .dest_path, .source_path, .folder, .subfolder, .path] | .[] | select(. != null)' <<<"$input")
+    done < <(jq -r '[.file_path, .dest_path, .source_path, .folder, .subfolder, .path] | .[] | select(. != null)' <<<"$tool_input")
+    ;;
+
+  # Any other MCP server (codegraph projectPath, etc.): no call from a work
+  # directory, and no argument anywhere that points under ~/src/forgecloud.
+  mcp__*)
+    forgecloud_path "$cwd" && deny "MCP call from a work directory"
+    while IFS= read -r p; do
+      forgecloud_path "$p" && deny "an argument points under ~/src/forgecloud"
+    done < <(jq -r '.. | strings' <<<"$tool_input")
+    ;;
+
+  # agy tools use many argument names (File, Includes, Query, ...), so every
+  # string value is checked for a work path, not just known path keys.
+  agy_other)
+    forgecloud_path "$cwd" && deny "'$cwd' is under ~/src/forgecloud"
+    while IFS= read -r p; do
+      forgecloud_path "$p" && deny "an argument points under ~/src/forgecloud"
+    done < <(jq -r '.. | strings' <<<"$tool_input")
+    while IFS= read -r p; do
+      [[ -n "$p" ]] || continue
+      vault_blocked "$p" && deny "vault path '$p' is work content"
+    done < <(jq -r '[.. | objects | (.Path, .path, .File, .file, .AbsolutePath, .absolutePath, .absolute_path, .TargetFile, .targetFile, .target_file, .SearchPath, .searchPath, .search_path, .SearchDirectory, .searchDirectory, .search_directory, .DirectoryPath, .directoryPath, .directory_path, .Uri, .uri)] | .[] | strings' <<<"$tool_input")
     ;;
 
   Read | Edit | Write | MultiEdit | NotebookEdit | Grep | Glob)
+    forgecloud_path "$cwd" && deny "'$cwd' is under ~/src/forgecloud"
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
       forgecloud_path "$p" && deny "'$p' is under ~/src/forgecloud"
       vault_blocked "$p" && deny "vault path '$p' is work content"
-    done < <(jq -r '.tool_input | [.file_path, .notebook_path, .path, .pattern] | .[] | select(. != null)' <<<"$input")
+    done < <(jq -r '[.file_path, .filePath, .notebook_path, .notebookPath, .path, .Path, .pattern, .AbsolutePath, .absolutePath, .absolute_path, .TargetFile, .targetFile, .target_file, .SearchPath, .searchPath, .search_path, .SearchDirectory, .searchDirectory, .search_directory, .DirectoryPath, .directoryPath, .directory_path, .ScriptPath, .scriptPath, .script_path, .Cwd, .cwd, .Uri, .uri] | .[] | select(. != null)' <<<"$tool_input")
     ;;
 
   Bash)
-    command="$(jq -r '.tool_input.command // ""' <<<"$input")"
+    forgecloud_path "$cwd" && deny "'$cwd' is under ~/src/forgecloud"
+    cmd_cwd="$(jq -r '.cwd // ""' <<<"$tool_input")"
+    forgecloud_path "$cmd_cwd" && deny "'$cmd_cwd' is under ~/src/forgecloud"
+    command="$(jq -r '.command // ""' <<<"$tool_input")"
     forgecloud_path "$command" && deny "the command touches ~/src/forgecloud"
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
@@ -118,6 +191,5 @@ case "$tool" in
     ;;
 esac
 
-# No deny above: allow. Exit 0 explicitly; a false `check && deny` as the last
-# command would otherwise make the exit status 1.
-exit 0
+# No deny above: allow.
+allow

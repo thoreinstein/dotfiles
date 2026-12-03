@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# git-bypass-guard - Claude Code PreToolUse hook for Bash.
+# git-bypass-guard - Claude Code and Antigravity PreToolUse hook for shell commands.
 #
 # Denies git commands that skip hooks or commit signing: --no-verify, commit -n,
 # SKIP=<hook> and the HUSKY/LEFTHOOK/pre-commit equivalents, core.hooksPath
@@ -11,14 +11,46 @@
 # or stop and tell the user, never to route around it. pi-guard.ts enforces the
 # same rules for pi.
 #
-# Reads the hook JSON ({tool_input: {command}}) on stdin. Exit 0 with a deny
-# decision on stdout blocks the call; exit 0 with no output lets it through.
+# Reads the hook JSON on stdin: Claude Code ({tool_input: {command}}) or
+# Antigravity ({toolCall: {args: {CommandLine}}}).
 
 set -euo pipefail
 
 input="$(cat)"
-command="$(jq -r '.tool_input.command // ""' <<<"$input")"
-[[ "$command" == *git* || "$command" == *pre-commit* || "$command" == *husky* || "$command" == *lefthook* ]] || exit 0
+if ! agy="$(jq -r 'if type == "object" then has("toolCall") else error("not an object") end' <<<"$input" 2>/dev/null)"; then
+  # Unknown payload: fail closed. Exit 2 blocks in Claude Code; agy reads the JSON.
+  echo '{"decision":"deny","reason":"Denied by git-bypass-guard: unreadable hook payload"}'
+  echo "git-bypass-guard: unreadable hook payload" >&2
+  exit 2
+fi
+
+allow() {
+  # No opinion, not an approval: agy's own permission prompts still apply.
+  [[ "$agy" == "true" ]] && echo '{}'
+  exit 0
+}
+
+deny() {
+  if [[ "$agy" == "true" ]]; then
+    jq -n --arg reason "$1" '{decision: "deny", reason: $reason}'
+  else
+    jq -n --arg reason "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
+  fi
+  exit 0
+}
+
+if [[ "$agy" == "true" ]]; then
+  # The agy hook matches every tool ("*"), so pick out shell calls here,
+  # whatever case the name arrives in.
+  case "$(jq -r '.toolCall.name // "" | ascii_downcase' <<<"$input")" in
+    run_command | shell_exec) ;;
+    *) allow ;;
+  esac
+  command="$(jq -r '(.toolCall.args // {} | if type == "string" then (fromjson? // {}) else . end) | (.CommandLine // .commandLine // .command_line // .command // .Command // .cmd // "")' <<<"$input")"
+else
+  command="$(jq -r '.tool_input.command // ""' <<<"$input")"
+fi
+[[ "$command" == *git* || "$command" == *pre-commit* || "$command" == *husky* || "$command" == *lefthook* ]] || allow
 
 # Blank out quoted strings so "--no-verify" inside a commit message is not
 # mistaken for a flag. A shell or eval wrapper hides the real command inside
@@ -54,5 +86,5 @@ for text in "${texts[@]}"; do
   fi
 done
 
-[[ -n "$reason" ]] || exit 0
-jq -n --arg reason "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
+[[ -n "$reason" ]] || allow
+deny "$reason"
