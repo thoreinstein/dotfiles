@@ -383,6 +383,70 @@ function ghWrite(args) {
   return args.some((a) => GH_FIELD.test(a));
 }
 
+// The PR-review chores a session repeats dozens of times: replying to review comments on one PR
+// and resolving review threads. A yes can cover the rest of the session for that kind, so only the
+// first one asks. Returns { key, label } for a lone, un-nested `gh api` call of one of those
+// shapes, else null. Anything else (another endpoint, another mutation, `$(...)`) keeps asking.
+// Every argument must be on an allowlist: the endpoint, `-X POST`, `--jq <expr>`, `--silent`, or a
+// field given as its own `-f key=value` pair. Attached forms (`-fquery=`, `--field=`), headers,
+// hosts, `--input` and `-F key=@file` (gh would post that file's contents) all keep asking.
+const GH_GRANT_FIELD = new Set(["-f", "-F", "--field", "--raw-field"]);
+const REVIEW_REPLY = /^\/?repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/comments\/\d+\/replies$/;
+const RESOLVE_THREAD = /^mutation(\s*\([^)]*\))?\s*\{\s*resolveReviewThread\s*\(\s*input\s*:\s*\{[^{}]*\}\s*\)\s*\{\s*thread\s*\{[\w\s]*\}\s*\}\s*\}$/;
+// The command with single-quoted text removed. Inside single quotes `` ` `` and `$(` are literal,
+// so markdown code in a reply body is not a nested command; inside double quotes they still run.
+function dropSingleQuoted(command) {
+  let out = "", dq = false;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\") { out += c + (command[i + 1] ?? ""); i++; }
+    else if (c === '"') { dq = !dq; out += c; }
+    else if (c === "'" && !dq) { const end = command.indexOf("'", i + 1); if (end < 0) return command; i = end; out += "''"; }
+    else out += c;
+  }
+  return out;
+}
+
+export function ghGrant(command) {
+  command = String(command ?? "");
+  const parsed = parse(command);
+  if (parsed.unsafe || NESTED.test(dropSingleQuoted(command))) return null;
+  const stages = parsed.flat().map(strip).filter((t) => t.length && !NOISE.has(base(t[0])));
+  if (stages.length !== 1 || base(stages[0][0]) !== "gh") return null;
+  const args = stages[0].slice(1);
+  if (args[0] !== "api") return null;
+  let endpoint = null;
+  const fields = [];
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i], v = args[i + 1];
+    if (a === "-X" || a === "--method") {
+      if (String(v).toUpperCase() !== "POST") return null;
+      i++;
+    } else if (a === "-q" || a === "--jq") {
+      if (v === undefined) return null;
+      i++;
+    } else if (a === "--silent") continue;
+    else if (GH_GRANT_FIELD.has(a)) {
+      const m = /^(\w+)=([\s\S]*)$/.exec(v ?? "");
+      if (!m || ((a === "-F" || a === "--field") && m[2].startsWith("@"))) return null;
+      fields.push([m[1], m[2]]);
+      i++;
+    } else if (!a.startsWith("-") && endpoint === null) endpoint = a;
+    else return null;
+  }
+  const reply = REVIEW_REPLY.exec(endpoint ?? "");
+  if (reply && fields.length === 1 && fields[0][0] === "body") {
+    return { key: `reply:${reply[1]}/${reply[2]}#${reply[3]}`, label: `replies to review comments on ${reply[1]}/${reply[2]}#${reply[3]}` };
+  }
+  if (endpoint === "graphql") {
+    const queries = fields.filter(([k]) => k === "query");
+    if (queries.length === 1 && RESOLVE_THREAD.test(queries[0][1].replace(/\s+/g, " ").trim())) {
+      return { key: "resolve-thread", label: "resolving review threads" };
+    }
+  }
+  return null;
+}
+
 // The tokenizer cannot see inside another command, so when one is nested (a shell or exec
 // wrapper, `find -exec`, `$(...)`, backticks, process substitution) the rules also run as
 // regexes over the raw string, quotes included. This over-asks rather than letting one through.
@@ -739,6 +803,8 @@ export default function (pi: ExtensionAPI) {
   // approval event for that same call doesn't ask again and a different call still does.
   const approved = new Map();
   const receipt = (tool, args) => `${tool}\0${canonical(args ?? {})}`;
+  // Per-session ghGrant keys the user said yes to for the rest of the session.
+  const grants = new Map();
   // Per-session state: normal, denied or stopped (see nextState).
   const states = new Map();
   const stateOf = (sid) => states.get(sid) ?? "normal";
@@ -911,6 +977,9 @@ export default function (pi: ExtensionAPI) {
     }
 
     const rules = hits.map(([name]) => name);
+    // Only a call whose sole reasons to ask are the gh write itself (and its repetition) can be granted.
+    const grant = rules.every((n) => n === "gh-write" || n === "loop") ? ghGrant(command) : null;
+    const granted = grant && grants.get(sid)?.has(grant.key);
     const noVerify = rules.includes("git-no-verify");
     const noSign = rules.includes("git-no-sign");
     const amend = rules.includes("git-amend");
@@ -939,9 +1008,18 @@ export default function (pi: ExtensionAPI) {
     } else if (stateOf(sid) === "denied") {
       answer = "deny";
       reason = FROZEN;
+    } else if (granted) {
+      answer = "allow";
     } else if (!ctx.hasUI) {
       answer = "deny";
       reason = "Denied by pi-guard: this command needs confirmation and no UI is available.";
+    } else if (grant) {
+      const yes = "Yes", always = `Yes, and allow ${grant.label} for the rest of this session`;
+      const pick = await ctx.ui.select(`pi-guard: ${hits.map(([, why]) => why).join("; ")}\n\n${command}`, [yes, always, "No"]);
+      answer = pick === yes || pick === always ? "allow" : "deny";
+      reason = "Denied by user via pi-guard.";
+      if (pick === always) grants.set(sid, (grants.get(sid) ?? new Set()).add(grant.key));
+      if (answer === "deny") setState(sid, nextState(stateOf(sid), { type: "user-deny" }), ctx);
     } else {
       const ok = await ctx.ui.confirm("pi-guard", `${hits.map(([, why]) => why).join("; ")}\n\n${command}`);
       answer = ok ? "allow" : "deny";
@@ -964,8 +1042,9 @@ export default function (pi: ExtensionAPI) {
         last_user_message: lastUserMessage(ctx),
         agent_message: agentMessage(ctx.sessionManager.getBranch(), event.toolCallId, event.parentToolCallId),
         ...(requests.length && { requests: requests.map(({ host, path, method }) => ({ host, path, method })) }),
+        ...(grants.get(sid)?.has(grant?.key) && { grant: grant.key }),
         answer,
-        auto: noVerify || amend || compound || requests.length > 0 || reason === NARRATION || frozen || !ctx.hasUI,
+        auto: noVerify || amend || compound || requests.length > 0 || reason === NARRATION || frozen || !!granted || !ctx.hasUI,
       });
     } catch (err) {
       // Failing closed beats running an unlogged call.
