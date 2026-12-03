@@ -5,7 +5,7 @@ let
   agentAliases = lib.getAttrs [ "k" "tf" "tg" ] config.programs.zsh.shellAliases;
 
   # Installed on every host. standup is work-only, in modules/home/work.nix.
-  skills = [ "ci-fix" "compound" "plan-review" "pr-comments" "pr-review" "rebase" "wrap-up" ];
+  skills = [ "ci-fix" "comment-best-practices" "compound" "how-to-write-a-sentence" "plan-review" "pr-comments" "pr-review" "rebase" "wrap-up" ];
 in
 {
   programs.pi-coding-agent = {
