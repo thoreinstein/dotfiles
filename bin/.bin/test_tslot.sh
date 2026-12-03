@@ -33,8 +33,9 @@ trap cleanup EXIT
 setup() {
   TEST_DIR="$(mktemp -d "$TEST_ROOT/t.XXXXXX")"
   export HOME="$TEST_DIR" TMUX_TMPDIR="$TEST_DIR" XDG_STATE_HOME="$TEST_DIR/state"
+  # tslot runs this fake directly. An absolute bash path, since CI's Linux sandbox has no /usr/bin/env.
   cat >"$TEST_DIR/aerospace" <<EOF
-#!/usr/bin/env bash
+#!$(command -v bash)
 echo "\$*" >>"$TEST_DIR/aero.log"
 EOF
   chmod +x "$TEST_DIR/aerospace"
