@@ -104,6 +104,8 @@ don't wait for me to stage anything.
 - Lead with the outcome — the first sentence says what happened or what you found.
 - Stay quiet between tool calls. Speak up for findings, changes of direction, and blockers,
   not to narrate routine steps.
+- Never put commentary in commands: no `echo` of explanations and no `#` comments. Say it in
+  your reply. pi-guard denies a command that has them.
 - Plain text, no emojis.
 
 ## Environment
