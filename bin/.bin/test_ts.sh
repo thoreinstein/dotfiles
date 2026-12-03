@@ -57,7 +57,7 @@ test_missing_dependencies() {
   export PATH="/nonexistent"
 
   local result=0
-  if "$TS_SCRIPT" 2>/dev/null; then
+  if bash "$TS_SCRIPT" 2>/dev/null; then
     result=1  # Should have failed
   fi
 
@@ -72,7 +72,7 @@ test_missing_base_dir() {
   export HOME="/nonexistent"
 
   local result=0
-  if "$TS_SCRIPT" 2>/dev/null; then
+  if bash "$TS_SCRIPT" 2>/dev/null; then
     result=1  # Should have failed
   fi
 
@@ -90,7 +90,7 @@ test_empty_base_dir() {
   mkdir -p "$TEST_DIR/src"
 
   local result=0
-  if "$TS_SCRIPT" 2>/dev/null; then
+  if bash "$TS_SCRIPT" 2>/dev/null; then
     result=1  # Should have failed (no repos found)
   fi
 
@@ -134,7 +134,7 @@ test_valid_git_repo() {
   fi
 
   if [[ -n "$timeout_cmd" ]]; then
-    "$timeout_cmd" 1s "$TS_SCRIPT" 2>/dev/null || true
+    "$timeout_cmd" 1s bash "$TS_SCRIPT" 2>/dev/null || true
   else
     # No timeout available, skip the interactive test
     true
