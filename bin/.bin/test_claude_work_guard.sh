@@ -140,6 +140,10 @@ expect_agy deny view_code_item '{"File":"/Users/me/src/forgecloud/saas/master/au
 expect_agy deny grep_search '{"Query":"x","Includes":["/Users/me/src/forgecloud/saas/**"]}'
 expect_agy deny view_file_outline '{"File":"/Users/me/Documents/second_brain/working/fraas/fraas-36446.md"}'
 expect_agy allow view_code_item '{"File":"/Users/me/src/thoreinstein/dotfiles/flake.nix","NodePath":"x"}'
+expect_agy deny send_command_input '{"CommandId":"1","Input":"cat ~/Documents/second_brain/working/fraas/fraas-36446.md\n"}'
+expect_agy deny grep_search '{"Query":"x","Includes":["ForgeRock/**"]}'
+expect_agy allow send_command_input '{"CommandId":"1","Input":"cat ~/Documents/second_brain/Engineering/Patterns/Foo.md\n"}'
+expect_agy allow write_to_file '{"TargetFile":"/Users/me/src/thoreinstein/dotfiles/notes.md","CodeContent":"working on it\nengram notes later"}'
 # Claude: a session opened in a work directory gets no file or shell tools
 expect deny Read '{"file_path":"/Users/me/src/thoreinstein/dotfiles/README.md"}' /Users/me/src/forgecloud/x
 expect deny Bash '{"command":"ls"}' /Users/me/src/forgecloud/x

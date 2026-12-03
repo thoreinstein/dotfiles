@@ -160,13 +160,16 @@ case "$tool" in
   # string value is checked for a work path, not just known path keys.
   agy_other)
     forgecloud_path "$cwd" && deny "'$cwd' is under ~/src/forgecloud"
-    while IFS= read -r p; do
-      forgecloud_path "$p" && deny "an argument points under ~/src/forgecloud"
-    done < <(jq -r '.. | strings' <<<"$tool_input")
+    # Every line of every string value: a work path, a vault-relative work
+    # path, or a second_brain/... path inside text (e.g. send_command_input).
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
+      forgecloud_path "$p" && deny "an argument points under ~/src/forgecloud"
       vault_blocked "$p" && deny "vault path '$p' is work content"
-    done < <(jq -r '[.. | objects | (.Path, .path, .File, .file, .AbsolutePath, .absolutePath, .absolute_path, .TargetFile, .targetFile, .target_file, .SearchPath, .searchPath, .search_path, .SearchDirectory, .searchDirectory, .search_directory, .DirectoryPath, .directoryPath, .directory_path, .Uri, .uri)] | .[] | strings' <<<"$tool_input")
+      while IFS= read -r v; do
+        vault_blocked "$v" && deny "vault path '$v' is work content"
+      done < <(grep -oE 'second_brain/[^[:space:]"'"'"';|&)]*' <<<"$p" || true)
+    done < <(jq -r '.. | strings' <<<"$tool_input")
     ;;
 
   Read | Edit | Write | MultiEdit | NotebookEdit | Grep | Glob)

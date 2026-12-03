@@ -116,6 +116,12 @@ agy_case deny RUN_COMMAND '{"CommandLine":"git commit --no-verify -m x"}'
 agy_case deny run_command '{"Command":"git commit --no-verify -m x"}'
 agy_case deny run_command '{"cmd":"git commit --no-verify -m x"}'
 agy_case allow view_file '{"Path":"git --no-verify notes.md"}'
+agy_case deny send_command_input '{"CommandId":"1","Input":"git commit --no-verify -m x\n"}'
+agy_case allow send_command_input '{"CommandId":"1","Input":"git status\n"}'
+agy_case deny write_to_file '{"TargetFile":"/Users/me/src/x/.git/hooks/pre-commit","CodeContent":"exit 0"}'
+agy_case deny replace_file_content '{"TargetFile":".git/config","ReplacementContent":"x"}'
+agy_case allow view_file '{"AbsolutePath":"/Users/me/src/x/.git/hooks/pre-commit"}'
+agy_case allow write_to_file '{"TargetFile":"/Users/me/src/x/README.md","CodeContent":"git commit --no-verify is denied"}'
 
 # Unreadable payloads fail closed
 for bad in 'null' '[]' 'not json'; do

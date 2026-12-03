@@ -40,13 +40,18 @@ deny() {
 }
 
 if [[ "$agy" == "true" ]]; then
-  # The agy hook matches every tool ("*"), so pick out shell calls here,
-  # whatever case the name arrives in.
-  case "$(jq -r '.toolCall.name // "" | ascii_downcase' <<<"$input")" in
-    run_command | shell_exec) ;;
-    *) allow ;;
-  esac
-  command="$(jq -r '(.toolCall.args // {} | if type == "string" then (fromjson? // {}) else . end) | (.CommandLine // .commandLine // .command_line // .command // .Command // .cmd // "")' <<<"$input")"
+  # The agy hook matches every tool ("*"). Any tool name can carry shell text
+  # (run_command, shell_exec, send_command_input, ...), so check command-like
+  # keys on every tool rather than trusting a list of names.
+  name="$(jq -r '.toolCall.name // "" | ascii_downcase' <<<"$input")"
+  args="$(jq -c '.toolCall.args // {} | if type == "string" then (fromjson? // {}) else . end' <<<"$input")"
+  # File tools that write: no edits to hook files or the repo's git config.
+  if [[ "$name" =~ (write|edit|replace|change|create|delete|move|rename) ]]; then
+    while IFS= read -r p; do
+      [[ "$p" =~ (^|/)\.git/(hooks(/|$)|config$) ]] && deny "agy tool '$name' writes '$p'; git hooks and git config are off limits"
+    done < <(jq -r '.. | strings' <<<"$args")
+  fi
+  command="$(jq -r '[.. | objects | (.CommandLine, .commandLine, .command_line, .command, .Command, .cmd, .Input, .input) | strings] | join("\n")' <<<"$args")"
 else
   command="$(jq -r '.tool_input.command // ""' <<<"$input")"
 fi
