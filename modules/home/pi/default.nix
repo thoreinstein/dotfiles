@@ -75,6 +75,8 @@ in
     );
     ".pi/agent/APPEND_SYSTEM.md".source = ./APPEND_SYSTEM.md;
     ".pi/agent/extensions/agent-resume.ts".source = ./agent-resume.ts;
+    ".pi/agent/extensions/pi-claims.ts".source = ./pi-claims.ts;
+    ".pi/agent/extensions/pi-doctor.ts".source = ./pi-doctor.ts;
     ".pi/agent/extensions/pi-guard.ts".source = ./pi-guard.ts;
     ".pi/agent/extensions/pi-notify.ts".source = ./pi-notify.ts;
     ".pi/agent/extensions/recall.ts".source = ./recall.ts;

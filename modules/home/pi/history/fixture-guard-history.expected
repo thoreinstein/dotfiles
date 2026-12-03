@@ -1,0 +1,34 @@
+# guard log: fixture-guard-log.jsonl
+records	11
+from	2026-11-01T10:00:00.000Z
+to	2026-11-02T09:04:00.000Z
+
+## H1 after a user denial, what came next in the same session (within 120s)
+user denials	6
+next guard call within 120s	3
+  ... tripping a rule the denial tripped	3
+  ... and then allowed	2
+
+## H2 loop prompts by command family (total, allowed, denied)
+2	1	1	git status
+1	1	0	ls
+
+## H3 stops in the last user message before a guard call, and the calls made after them
+guard calls after a stop	4
+  2026-11-01T10:10:00.000Z	s1	git-commit	deny
+  2026-11-01T10:10:05.000Z	s1	git-commit	deny
+  2026-11-02T09:00:00.000Z	s2	loop	allow
+  2026-11-02T09:00:10.000Z	s2	loop	deny
+mentions stop later, not a stop	0
+
+## H4 MCP prompts by tool (total, allowed, denied, origins)
+# silent backstop passes are not logged; the receipt gap itself needs session files
+2	1	1	direct,proxy	jira_create_issue
+
+## H5 records by rule (total, allowed, denied by user, denied automatically)
+3	0	2	1	git-commit
+3	2	1	0	loop
+2	1	1	0	git-push
+2	1	1	0	mcp-prompt
+1	0	0	1	git-no-verify
+1	0	1	0	rm

@@ -136,10 +136,14 @@
             in
             pkgs.runCommand "pi-guard-tests"
               {
-                nativeBuildInputs = with pkgs; [ bash nodejs ];
+                nativeBuildInputs = with pkgs; [ bash nodejs jq ];
               } ''
               bash ${./modules/home/pi/test_pi_guard.sh} ${./modules/home/pi/pi-guard.ts}
               bash ${./modules/home/pi/test_pi_notify.sh} ${./modules/home/pi/pi-notify.ts}
+              bash ${./modules/home/pi/test_pi_claims.sh} ${./modules/home/pi/pi-claims.ts}
+              bash ${./modules/home/pi/test_pi_doctor.sh} ${./modules/home/pi/pi-doctor.ts}
+              bash ${./modules/home/pi}/history/test_guard_history.sh
+              bash ${./modules/home/pi}/history/test_replay.sh
               touch $out
             '';
 
