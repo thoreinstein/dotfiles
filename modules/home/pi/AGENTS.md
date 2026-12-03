@@ -107,6 +107,11 @@ don't wait for me to stage anything.
 - Never put commentary in commands: no `echo` of explanations and no `#` comments. Say it in
   your reply. pi-guard denies a command that has them.
 - Plain text, no emojis.
+- Never report git, branch, PR, origin, CI or ticket state from memory or a previous
+  turn — that state moves between turns and stale claims are wrong claims. Run the
+  check in the same turn as the claim (`git status -sb`, `git ls-remote origin
+  <branch>`, `gh pr view`, …), read the values from its output, then report. No
+  same-turn check means no claim.
 
 ## Environment
 
