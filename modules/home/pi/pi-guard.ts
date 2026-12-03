@@ -269,9 +269,14 @@ export function nextState(state, event) {
   return state;
 }
 
-// ---- Logged-only rules ----
-// These never ask or block. A hit is written to the guard log with `shadow: true` so its volume
-// can be measured before any of them is turned into a prompt.
+// ---- Live targets and narration ----
+// shadowRules finds them. Since the 2026-12-03 history counts, the low-volume live targets and
+// terraform apply ask (LIVE_ASK) and narration is denied; terraform plan and separators stay
+// logged only, with `shadow: true` in the guard log.
+const LIVE_ASK = new Set(["live-tmux", "live-wb", "live-kubectl", "live-gcloud", "live-kill", "live-tf-apply"]);
+const NARRATION = "Denied by pi-guard: this command contains commentary (echo text of 3+ words or a # comment). "
+  + "Put explanations in your reply to the user, never inside a command, and run the command again without it. "
+  + "Short separators such as `echo ---` are fine.";
 const LIVE_KUBECTL = new Set(["apply", "patch", "scale", "rollout", "edit", "annotate", "label", "replace"]);
 
 function liveTarget(tokens) {
@@ -284,20 +289,31 @@ function liveTarget(tokens) {
   if (bin === "kubectl" && (args.some((a) => LIVE_KUBECTL.has(a))
     || (args.includes("config") && args.some((a) => a === "use-context" || a.startsWith("set"))))) return ["live-kubectl", "kubectl change to a cluster or context"];
   if (bin === "gcloud" && args.some((a) => /^(create|update|set)$/.test(a))) return ["live-gcloud", "gcloud create, update or set"];
-  if (TF.has(bin) && args.some((a) => a === "plan" || a === "apply")) return ["live-tf", `${bin} plan or apply`];
+  if (TF.has(bin) && args.includes("apply")) return ["live-tf-apply", `${bin} apply`];
+  if (TF.has(bin) && args.includes("plan")) return ["live-tf-plan", `${bin} plan`];
   if (bin === "kill" || bin === "pkill" || bin === "killall") return ["live-kill", `${bin}`];
-  if (bin === "git" && subcommand(args, GIT_OPT_ARG) === "worktree" && args.includes("remove")) return ["live-worktree", "git worktree remove"];
   return null;
 }
 
-const letterWords = (text) => String(text).split(/\s+/).filter((w) => /[a-z]/i.test(w)).length;
+// Prose: 3+ plain words (letters with ordinary punctuation, not flags, paths or code), at least
+// one of them a function word. English commentary nearly always has one; echoed command text
+// ("gh pr create") does not.
+const FUNCTION_WORDS = new Set(("the a an to of and or but is are was were be been it its this that these those i we you "
+  + "my our your now will would should need needs so for in on at by with without not no if then than all what why how "
+  + "here there just still also only already done let's lets next first before after because which who into from").split(" "));
+const isProse = (text) => {
+  const words = String(text).split(/\s+/).filter((w) => /^["'(]?[a-z][a-z'’-]*[.,:;!?)"']*$/i.test(w))
+    .map((w) => w.toLowerCase().replace(/^["'(]+|[.,:;!?)"']+$/g, ""));
+  return words.length >= 3 && words.some((w) => FUNCTION_WORDS.has(w));
+};
 
 // The text of each unquoted shell comment, skipping heredoc bodies (script code, not the agent
 // talking). parse() drops comments, so this reads the raw command.
 function shellComments(command) {
   const out = [];
   let heredoc = null, quote = "";
-  for (const line of command.split("\n")) {
+  // A backslash-newline joins two lines into one word stream, so a # after it may be mid-word.
+  for (const line of command.replace(/\\\n/g, "").split("\n")) {
     if (heredoc) { if (line.trim() === heredoc) heredoc = null; continue; }
     let wordStart = true;
     for (let i = 0; i < line.length; i++) {
@@ -315,14 +331,13 @@ function shellComments(command) {
 }
 
 // narration: commentary for the user inside a command, where it has to be reviewed as part of
-// the command: echo/printf of literal text with 3+ words, or a # comment with 3+ words.
-// separator: a shorter echo (`echo ---`, `echo "=== v1 ==="`, bare `echo`) between chained commands.
+// the command: echo/printf of literal prose, or a # comment in prose (see isProse).
+// separator: any other literal echo (`echo ---`, `echo "=== v1 ==="`, bare `echo`) between chained commands.
 function narration(commands, command) {
   const real = commands.filter((p) => { const t = strip(p[0] ?? []); return t.length && !NOISE.has(base(t[0])); });
   const echoes = real.map((p) => strip(p[0])).filter((t, i) => real[i].length === 1
     && (base(t[0]) === "echo" || base(t[0]) === "printf") && !t.slice(1).some((a) => /[$`<>]/.test(a)));
-  if (echoes.some((t) => letterWords(t.slice(1).join(" ")) >= 3)
-    || shellComments(command).some((c) => letterWords(c) >= 3)) return "narration";
+  if (echoes.some((t) => isProse(t.slice(1).join(" "))) || shellComments(command).some(isProse)) return "narration";
   if (real.length >= 2 && echoes.length) return "separator";
   return null;
 }
@@ -879,7 +894,9 @@ export default function (pi: ExtensionAPI) {
     const compound = hits.some(([n]) => n === "git-push" || n === "gh-write")
       && stages.filter((s) => { const t = strip(s); return t.length && !NOISE.has(base(t[0])); }).length > 1;
     if (compound) hits.push(["outbound-compound", "git push or gh write chained with other commands"]);
-    const shadow = shadowRules(command).map(([name]) => name);
+    const found = shadowRules(command);
+    for (const hit of found) if (LIVE_ASK.has(hit[0]) || hit[0] === "narration") hits.push(hit);
+    const shadow = found.map(([name]) => name).filter((n) => !LIVE_ASK.has(n) && n !== "narration");
     const print = fingerprint(ctx.cwd ?? "", command.replace(/\s+/g, " ").trim());
     if (!hits.length) {
       if (shadow.length) {
@@ -916,6 +933,9 @@ export default function (pi: ExtensionAPI) {
     } else if (requests.length) {
       answer = "deny";
       reason = [...new Set(requests.map((r) => r.server))].map(bypassReason).join("\n\n");
+    } else if (rules.includes("narration")) {
+      answer = "deny";
+      reason = NARRATION;
     } else if (stateOf(sid) === "denied") {
       answer = "deny";
       reason = FROZEN;
@@ -945,7 +965,7 @@ export default function (pi: ExtensionAPI) {
         agent_message: agentMessage(ctx.sessionManager.getBranch(), event.toolCallId, event.parentToolCallId),
         ...(requests.length && { requests: requests.map(({ host, path, method }) => ({ host, path, method })) }),
         answer,
-        auto: noVerify || amend || compound || requests.length > 0 || frozen || !ctx.hasUI,
+        auto: noVerify || amend || compound || requests.length > 0 || reason === NARRATION || frozen || !ctx.hasUI,
       });
     } catch (err) {
       // Failing closed beats running an unlogged call.

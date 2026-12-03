@@ -333,7 +333,8 @@ for (const cmd of [
   "echo '(git commit --no-verify)'",
   "echo 'rm -rf x'",
   "git commit-tree HEAD^{tree} -m x | cat",
-  "git status # then git push",
+  // a command inside a comment never runs; a comment of 3+ plain words is narration (tested below)
+  "git status # git push",
   "echo a#b; git log -1",
   "cat > f <<'EOF'\ngit push\nrm -rf /\nEOF",
   "cat <<-EOF > f\n\tgh pr create --fill\n\tEOF\necho ok",
@@ -740,7 +741,9 @@ for (const [command, want] of [
   // narration: commentary for the user inside a command, as echo text of 3+ words or a # comment
   ['echo "starting the build" && make build', ["narration"]],
   ['echo "Now I will check the logs"', ["narration"]],
-  ["cd x && # null_resource kubeconfig refreshes itself\nterraform fmt", ["narration"]],
+  ["cd x && # the kubeconfig refreshes itself on every run\nterraform fmt", ["narration"]],
+  ["cd x && # null_resource kubeconfig refreshes\nterraform fmt", []],
+  ['echo "gh pr create" && ls', ["separator"]],
   ["ls # list the files here", ["narration"]],
   // separators: short labels between the outputs of chained commands
   ["printf 'done\\n'; git status", ["separator"]],
@@ -769,30 +772,54 @@ for (const [command, want] of [
   ["gcloud projects add-iam-policy-binding p", []],
   ["gcloud config set project p", ["live-gcloud"]],
   ["gcloud config list", []],
-  ["terraform plan", ["live-tf"]],
-  ["terragrunt run-all apply", ["live-tf"]],
+  ["terraform plan", ["live-tf-plan"]],
+  ["terragrunt run-all apply", ["live-tf-apply"]],
+  ["tofu apply -auto-approve", ["live-tf-apply"]],
   ["terraform fmt", []],
   ["pkill node", ["live-kill"]],
   ["kill -9 123", ["live-kill"]],
-  ["git worktree remove ../x", ["live-worktree"]],
+  ["git worktree remove ../x", []], // already asks through the git-worktree-remove rule
   ["git worktree list", []],
 ]) assert.deepEqual(shadowOf(command), want, command);
+// After the history counts: narration is denied outright, the low-volume live targets and
+// terraform apply ask, and terraform plan and separators stay logged only.
 {
   const s = session("st-shadow");
-  assert.equal(await s.bash("tmux kill-session -t work"), undefined);
-  assert.equal(await s.bash('echo "now building the thing" && make build'), undefined);
-  assert.equal(s.asked, 0);
-  assert.equal((await s.bash("terraform destroy")), undefined, "existing prompt still asks");
-  assert.equal(s.asked, 1);
-  await s.bash("rm x && pkill node");
-  assert.equal(s.asked, 2);
+  const talk = await s.bash('echo "now building the thing" && make build');
+  assert.equal(talk?.block, true);
+  assert.match(talk.reason, /commentary/);
+  assert.equal((await s.bash("ls # list every file here")).block, true, "a # comment is narration too");
+  assert.equal(s.asked, 0, "narration is denied without a dialog");
+  for (const cmd of ["tmux kill-session -t work", "wb close FRAAS-1", "kubectl apply -f x.yaml", "gcloud config set project p",
+    "pkill node", "git worktree remove ../x", "terraform apply"]) {
+    const before = s.asked;
+    assert.equal(await s.bash(cmd), undefined, cmd);
+    assert.equal(s.asked, before + 1, `${cmd} asks`);
+  }
+  const asked = s.asked;
+  assert.equal(await s.bash("terraform plan"), undefined);
+  assert.equal(await s.bash("git log; echo ---; git status"), undefined);
+  assert.equal(s.asked, asked, "plan and separators do not ask");
   const recs = guardLog().filter((e) => e.session_id === "st-shadow");
-  assert.deepEqual(recs.map((e) => [e.rules, e.shadow ?? false, e.shadow_rules ?? null, e.answer]), [
-    [["live-tmux"], true, null, "allow"],
-    [["narration"], true, null, "allow"],
-    [["terraform-destroy"], false, null, "allow"],
-    [["rm"], false, ["live-kill"], "allow"],
+  assert.deepEqual(recs.map((e) => [e.rules, e.shadow ?? false, e.answer, e.auto]), [
+    [["narration"], false, "deny", true],
+    [["narration"], false, "deny", true],
+    [["live-tmux"], false, "allow", false],
+    [["live-wb"], false, "allow", false],
+    [["live-kubectl"], false, "allow", false],
+    [["live-gcloud"], false, "allow", false],
+    [["live-kill"], false, "allow", false],
+    [["git-worktree-remove"], false, "allow", false],
+    [["live-tf-apply"], false, "allow", false],
+    [["live-tf-plan"], true, "allow", true],
+    [["separator"], true, "allow", true],
   ]);
+  // a no to a live-target prompt freezes like any other
+  const t = session("st-live-no");
+  t.answers.push(false);
+  assert.equal((await t.bash("kubectl scale deploy/x --replicas=0")).block, true);
+  assert.equal((await t.bash("kubectl rollout restart deploy/x")).block, true);
+  assert.equal(t.asked, 1);
 }
-console.log("pi-guard logged-only rules: ok");
+console.log("pi-guard live targets and narration: ok");
 EOF
