@@ -1,4 +1,5 @@
 // @ts-nocheck -- Pi provides this API only when loading extensions.
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -246,6 +247,79 @@ export function check(tokens) {
 
 // A gh command that changes something on GitHub: a GH_ASK subcommand, or a `gh api` call with a
 // write method, a body and no method (gh sends it as a POST), or a GraphQL mutation.
+// ---- Session state ----
+// normal: rules apply as usual. denied: the user just said no in a dialog, so anything that would
+// ask is denied without asking until their next message. stopped: the user's message opens with
+// stop, halt or shut up, so every tool call is blocked until /guard resume. Stop means stop: what
+// follows the word doesn't soften it, and a false stop costs one /guard resume. "stop" later in a
+// message ("why did you stop?", "don't stop") is not a stop.
+const STOP = /^(?:(?:please|just|ok(?:ay)?|no)\b[\s,.!]*)*(?:stop|halt|shut\s+up)\b/;
+
+export function isStop(text) {
+  return STOP.test(String(text ?? "").toLowerCase().replace(/^[\s"'*_`>-]+/, ""));
+}
+
+export function nextState(state, event) {
+  if (event.type === "resume") return "normal";
+  if (state === "stopped") return "stopped";
+  if (event.type === "input") return isStop(event.text) ? "stopped" : "normal";
+  if (event.type === "user-deny") return "denied";
+  return state;
+}
+
+// ---- Logged-only rules ----
+// These never ask or block. A hit is written to the guard log with `shadow: true` so its volume
+// can be measured before any of them is turned into a prompt.
+const LIVE_KUBECTL = new Set(["apply", "patch", "scale", "rollout", "edit", "annotate", "label", "replace"]);
+
+function liveTarget(tokens) {
+  const t = strip(tokens);
+  if (!t.length) return null;
+  const bin = base(t[0]), args = t.slice(1);
+  if (bin === "tmux" && (args.some((a) => a === "kill-session" || a === "kill-server" || a === "kill-window")
+    || (args.includes("send-keys") && args.includes("-t")))) return ["live-tmux", "tmux command aimed at a session"];
+  if (bin === "wb" && subcommand(args) === "close") return ["live-wb", "wb close"];
+  if (bin === "kubectl" && (args.some((a) => LIVE_KUBECTL.has(a))
+    || (args.includes("config") && args.some((a) => a === "use-context" || a.startsWith("set"))))) return ["live-kubectl", "kubectl change to a cluster or context"];
+  if (bin === "gcloud" && args.some((a) => /^(create|update|set)$/.test(a))) return ["live-gcloud", "gcloud create, update or set"];
+  if (TF.has(bin) && args.some((a) => a === "plan" || a === "apply")) return ["live-tf", `${bin} plan or apply`];
+  if (bin === "kill" || bin === "pkill" || bin === "killall") return ["live-kill", `${bin}`];
+  if (bin === "git" && subcommand(args, GIT_OPT_ARG) === "worktree" && args.includes("remove")) return ["live-worktree", "git worktree remove"];
+  return null;
+}
+
+// A lone echo or printf of literal text chained with other commands: commentary for the user,
+// placed where it has to be reviewed as part of the command.
+function narration(commands) {
+  const real = commands.filter((p) => { const t = strip(p[0] ?? []); return t.length && !NOISE.has(base(t[0])); });
+  if (real.length < 2) return false;
+  return real.some((p) => {
+    if (p.length !== 1) return false;
+    const t = strip(p[0]);
+    return (base(t[0]) === "echo" || base(t[0]) === "printf") && !t.slice(1).some((a) => /[$`<>]/.test(a));
+  });
+}
+
+export function shadowRules(command) {
+  const commands = parse(String(command ?? ""));
+  const hits = [];
+  if (narration(commands)) hits.push(["narration", "echo or printf commentary chained into a command"]);
+  for (const stage of commands.flat()) {
+    const hit = liveTarget(stage);
+    if (hit && !hits.some(([n]) => n === hit[0])) hits.push(hit);
+  }
+  return hits;
+}
+
+// Same JSON for the same value whatever the key order, so a receipt matches its call.
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`;
+  return JSON.stringify(v ?? null);
+}
+
+const fingerprint = (...parts) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 16);
+
 function ghWrite(args) {
   const pos = [];
   for (let i = 0; i < args.length; i++) {
@@ -616,28 +690,47 @@ export default function (pi: ExtensionAPI) {
   const runs = new Map();
   // The latest tool call, for MCP calls that reach only the adapter's approval event (no ctx there).
   let last = null;
-  // MCP calls let through on a yes here, so the adapter's approval event doesn't ask again.
+  // MCP calls let through on a yes here, keyed by tool and exact arguments, so the adapter's
+  // approval event for that same call doesn't ask again and a different call still does.
   const approved = new Map();
+  const receipt = (tool, args) => `${tool}\0${canonical(args ?? {})}`;
+  // Per-session state: normal, denied or stopped (see nextState).
+  const states = new Map();
+  const stateOf = (sid) => states.get(sid) ?? "normal";
+  function setState(sid, state, ctx, persist = true) {
+    if (stateOf(sid) === state) return;
+    states.set(sid, state);
+    if (persist) pi.appendEntry?.("pi-guard-state", { state });
+    if (ctx?.hasUI) ctx.ui.setStatus?.("pi-guard", state === "stopped" ? "GUARD: stopped (/guard resume)"
+      : state === "denied" ? "GUARD: frozen until your next message" : undefined);
+  }
+  const STOPPED = "Blocked by pi-guard: the user said stop. Make no tool calls at all, reads and memory writes included, "
+    + "until the user runs /guard resume. Reply in text only.";
+  const FROZEN = "Denied by pi-guard: the user said no to the last request. Do not retry it or try another way; "
+    + "wait for the user's next message.";
 
   // Applies an MCP_POLICY entry and logs it. Returns [answer, reason], answer "allow" or "deny".
   async function decideMcp(policy, call, ctx, entry) {
     if (policy.action === "allow") return ["allow"];
-    let answer, reason;
+    let answer, reason, frozen = false;
     if (policy.action === "deny") [answer, reason] = ["deny", policy.reason];
+    else if (stateOf(entry.session_id) === "denied") [answer, reason, frozen] = ["deny", FROZEN, true];
     else if (!ctx?.hasUI) [answer, reason] = ["deny", "Denied by pi-guard: this MCP call needs confirmation and no UI is available."];
     else {
       const ok = await ctx.ui.confirm("pi-guard", `${policy.reason ?? policy.rule}\n\n${policy.tool} ${JSON.stringify(call.args)}`);
       [answer, reason] = [ok ? "allow" : "deny", "Denied by user via pi-guard."];
+      if (!ok) setState(entry.session_id, nextState(stateOf(entry.session_id), { type: "user-deny" }), ctx);
     }
     try {
       appendLog({
         ...entry,
         rules: [policy.rule],
+        fingerprint: fingerprint(policy.tool, canonical(call.args)),
         last_user_message: ctx ? lastUserMessage(ctx) : null,
         agent_message: ctx ? agentMessage(ctx.sessionManager.getBranch(), call.toolCallId, call.parentToolCallId) : null,
         mcp: { tool: policy.tool, args: call.args, origin: call.origin },
         answer,
-        auto: policy.action === "deny" || !ctx?.hasUI,
+        auto: policy.action === "deny" || frozen || !ctx?.hasUI,
       });
     } catch (err) {
       return ["deny", `pi-guard could not write ${LOG}: ${err}`];
@@ -648,11 +741,16 @@ export default function (pi: ExtensionAPI) {
   // Backstop for MCP calls pi's tool_call hook never sees (mcpScript, and any direct tool call
   // the hook missed). It can only allow or deny: the agent gets the adapter's own denial text.
   pi.events?.on("pi-mcp-adapter:tool-approval-request", (request) => {
+    if (last && stateOf(last.sid) === "stopped") {
+      request.claim(() => "deny");
+      return;
+    }
     const policy = mcpPolicy(request.prefixedToolName, request.serverName, false, request.args ?? {});
     if (!policy || policy.action === "allow") return;
-    const yes = approved.get(policy.tool) ?? 0;
+    const key = receipt(policy.tool, request.args);
+    const yes = approved.get(key) ?? 0;
     if (yes && (request.origin === "proxy" || request.origin === "direct")) {
-      approved.set(policy.tool, yes - 1);
+      if (yes > 1) approved.set(key, yes - 1); else approved.delete(key);
       request.claim(() => "allow_once");
       return;
     }
@@ -665,9 +763,39 @@ export default function (pi: ExtensionAPI) {
     });
   });
 
+  // A stop survives reload and resume: the newest state entry on this branch wins.
+  pi.on("session_start", async (_event, ctx) => {
+    const sid = ctx.sessionManager.getSessionId();
+    const saved = ctx.sessionManager.getBranch().filter((e) => e.type === "custom" && e.customType === "pi-guard-state").at(-1);
+    if (saved?.data?.state) setState(sid, saved.data.state, ctx, false);
+  });
+
+  // Every user message starts a new loop window, clears a freeze, or sets a stop.
+  pi.on("input", async (event, ctx) => {
+    if (event.source === "extension") return;
+    const sid = ctx.sessionManager.getSessionId();
+    runs.delete(sid);
+    setState(sid, nextState(stateOf(sid), { type: "input", text: event.text }), ctx);
+  });
+
+  pi.registerCommand?.("guard", {
+    description: "pi-guard state: /guard status, /guard resume (clears a stop or freeze)",
+    handler: async (args, ctx) => {
+      const sid = ctx.sessionManager.getSessionId();
+      if (String(args ?? "").trim() === "resume") setState(sid, nextState(stateOf(sid), { type: "resume" }), ctx);
+      if (ctx.hasUI) ctx.ui.notify(`pi-guard: ${stateOf(sid)}`, "info");
+    },
+  });
+
   pi.on("tool_call", async (event, ctx) => {
     const sid = ctx.sessionManager.getSessionId();
     last = { sid, ctx, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId };
+    if (stateOf(sid) === "stopped") {
+      try {
+        appendLog({ session_id: sid, tool: event.toolName, args: event.input, rules: ["stopped"], last_user_message: lastUserMessage(ctx), answer: "deny", auto: true });
+      } catch { /* blocked either way */ }
+      return { block: true, reason: STOPPED };
+    }
     if (event.toolName === "edit" || event.toolName === "write") runs.delete(sid);
 
     // MCP calls through the `mcp` proxy tool, or a direct tool registered under its own name.
@@ -681,7 +809,10 @@ export default function (pi: ExtensionAPI) {
       };
       const [answer, reason] = await decideMcp(policy, call, ctx, { session_id: sid, tool: event.toolName, args: event.input });
       if (answer === "deny") return { block: true, reason };
-      if (policy.action === "prompt") approved.set(policy.tool, (approved.get(policy.tool) ?? 0) + 1);
+      if (policy.action === "prompt") {
+        const key = receipt(policy.tool, args);
+        approved.set(key, (approved.get(key) ?? 0) + 1);
+      }
       return;
     }
     if (event.toolName !== "bash") return;
@@ -701,20 +832,36 @@ export default function (pi: ExtensionAPI) {
     }
 
     const first = parse(command).map((p) => family(p[0])).find(Boolean);
-    const run = runs.get(sid) ?? { key: null, count: 0 };
+    const run = runs.get(sid) ?? { key: null, count: 0, cmds: [] };
     if (first) {
       if (first === run.key) run.count++;
-      else { run.key = first; run.count = 1; }
+      else { run.key = first; run.count = 1; run.cmds = []; }
+      run.cmds = [...run.cmds, command.replace(/\s+/g, " ").trim().slice(0, 200)].slice(-(LOOP_LIMIT + 1));
       runs.set(sid, run);
     }
     const looping = first && run.count > LOOP_LIMIT;
-    if (looping) hits.push(["loop", `"${first}" ran ${run.count - 1} times in a row`]);
+    if (looping) {
+      hits.push(["loop", `"${first}" ran ${run.count - 1} times in a row since your last message:\n`
+        + run.cmds.slice(0, -1).map((c) => `  ${c}`).join("\n")]);
+    }
     // A push or GitHub write chained with other commands hides in the prompt, so it must run alone.
     // `cd` and other NOISE (export, true, ...) don't count as another command.
     const compound = hits.some(([n]) => n === "git-push" || n === "gh-write")
       && stages.filter((s) => { const t = strip(s); return t.length && !NOISE.has(base(t[0])); }).length > 1;
     if (compound) hits.push(["outbound-compound", "git push or gh write chained with other commands"]);
-    if (!hits.length) return;
+    const shadow = shadowRules(command).map(([name]) => name);
+    const print = fingerprint(ctx.cwd ?? "", command.replace(/\s+/g, " ").trim());
+    if (!hits.length) {
+      if (shadow.length) {
+        try {
+          appendLog({
+            session_id: sid, tool: event.toolName, args: event.input, rules: shadow, shadow: true, fingerprint: print,
+            last_user_message: lastUserMessage(ctx), answer: "allow", auto: true,
+          });
+        } catch { /* measurement only: never blocks */ }
+      }
+      return;
+    }
 
     const rules = hits.map(([name]) => name);
     const noVerify = rules.includes("git-no-verify");
@@ -739,6 +886,9 @@ export default function (pi: ExtensionAPI) {
     } else if (requests.length) {
       answer = "deny";
       reason = [...new Set(requests.map((r) => r.server))].map(bypassReason).join("\n\n");
+    } else if (stateOf(sid) === "denied") {
+      answer = "deny";
+      reason = FROZEN;
     } else if (!ctx.hasUI) {
       answer = "deny";
       reason = "Denied by pi-guard: this command needs confirmation and no UI is available.";
@@ -746,7 +896,9 @@ export default function (pi: ExtensionAPI) {
       const ok = await ctx.ui.confirm("pi-guard", `${hits.map(([, why]) => why).join("; ")}\n\n${command}`);
       answer = ok ? "allow" : "deny";
       reason = "Denied by user via pi-guard.";
+      if (!ok) setState(sid, nextState(stateOf(sid), { type: "user-deny" }), ctx);
     }
+    const frozen = reason === FROZEN;
 
     // A denied loop keeps its count so the retry asks again; an allowed one starts a new window.
     if (looping && answer === "allow") run.count = 0;
@@ -757,11 +909,13 @@ export default function (pi: ExtensionAPI) {
         tool: event.toolName,
         args: event.input,
         rules,
+        ...(shadow.length && { shadow_rules: shadow }),
+        fingerprint: print,
         last_user_message: lastUserMessage(ctx),
         agent_message: agentMessage(ctx.sessionManager.getBranch(), event.toolCallId, event.parentToolCallId),
         ...(requests.length && { requests: requests.map(({ host, path, method }) => ({ host, path, method })) }),
         answer,
-        auto: noVerify || amend || compound || requests.length > 0 || !ctx.hasUI,
+        auto: noVerify || amend || compound || requests.length > 0 || frozen || !ctx.hasUI,
       });
     } catch (err) {
       // Failing closed beats running an unlogged call.

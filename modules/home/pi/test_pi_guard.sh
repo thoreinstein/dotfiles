@@ -563,4 +563,218 @@ assert.equal(await result("bash", { command: "ps | grep x" }, indexed), undefine
 assert.equal(await result("bash", { command: "rg foo" }, join(scratch, "plain", "src")), undefined);
 
 console.log("pi-guard codegraph nudge: ok");
+
+// ---- Session state: freeze after a denial, stop, receipts, logged-only rules ----
+const { isStop, nextState, shadowRules } = await import(pathToFileURL(resolve(process.argv[2])).href);
+const guardLog = () => readFileSync(join(homedir(), ".pi", "agent", "guard-log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+// a message that opens with stop, halt or shut up is a stop, whatever follows
+for (const t of ["stop", "Stop.", "STOP!", "  stop now ", "stop everything", "halt", "shut up", "Shut  up!!",
+  "stop the server and restart it", "stop, you're editing the wrong file", "Stop! what are you doing",
+  "please stop", "just stop", "ok stop", "no, stop", "STOP STOP STOP", "halt everything"]) assert.equal(isStop(t), true, t);
+for (const t of ["don't stop", "why did you stop?", "stopwatch", "stopping point reached?", "", "go", "the stop phrase list", "shutdown the vm"]) assert.equal(isStop(t), false, t);
+
+// denied clears on the next message; stopped only on resume
+assert.equal(nextState("normal", { type: "user-deny" }), "denied");
+assert.equal(nextState("denied", { type: "input", text: "ok" }), "normal");
+assert.equal(nextState("denied", { type: "input", text: "stop" }), "stopped");
+assert.equal(nextState("stopped", { type: "input", text: "continue" }), "stopped");
+assert.equal(nextState("stopped", { type: "user-deny" }), "stopped");
+assert.equal(nextState("stopped", { type: "resume" }), "normal");
+assert.equal(nextState("normal", { type: "input", text: "hi" }), "normal");
+
+// A guard with every hook a session uses, and a ctx whose confirm answers come from a queue.
+function session(id, { branch = [], hasUI = true } = {}) {
+  const s = { h: {}, cmds: {}, branch, answers: [], asked: 0, prompts: [], status: undefined, notes: [] };
+  guard({
+    on: (event, fn) => { s.h[event] = fn; },
+    registerCommand: (name, opts) => { s.cmds[name] = opts; },
+    appendEntry: (customType, data) => branch.push({ type: "custom", customType, data }),
+    events: { on: (event, fn) => { if (event === "pi-mcp-adapter:tool-approval-request") s.approval = fn; } },
+  });
+  s.ctx = {
+    hasUI, cwd: "/repo",
+    ui: {
+      confirm: async (_t, msg) => { s.asked++; s.prompts.push(msg); return s.answers.shift() ?? true; },
+      setStatus: (_k, text) => { s.status = text; },
+      notify: (msg) => { s.notes.push(msg); },
+    },
+    sessionManager: { getSessionId: () => id, getBranch: () => branch },
+  };
+  s.bash = (command) => s.h.tool_call({ toolName: "bash", toolCallId: "t", input: { command } }, s.ctx);
+  s.tool = (toolName, input) => s.h.tool_call({ toolName, toolCallId: "t", input }, s.ctx);
+  s.say = (text) => s.h.input({ text, source: "interactive" }, s.ctx);
+  s.start = () => s.h.session_start({ reason: "startup" }, s.ctx);
+  s.broker = (prefixedToolName, origin, args = {}) => {
+    let handler = null;
+    s.approval({ serverName: "x", prefixedToolName, args, origin, claim: (fn) => { handler = fn; return true; } });
+    return handler && handler();
+  };
+  return s;
+}
+
+// 3a: a no freezes prompts until the next message; plain commands still run
+{
+  const s = session("st-deny");
+  await s.start();
+  s.answers.push(false);
+  assert.equal((await s.bash("rm notes.txt")).block, true);
+  assert.equal(s.asked, 1);
+  assert.match(s.status, /frozen/i);
+  const again = await s.bash("rm -f notes.txt");
+  assert.equal(again.block, true);
+  assert.match(again.reason, /said no/);
+  assert.equal(s.asked, 1, "no second dialog while frozen");
+  assert.equal(await s.bash("ls"), undefined);
+  MCP_POLICY.test_tool = { rule: "test-prompt", action: "prompt", reason: "test tool" };
+  assert.equal((await s.tool("mcp", { tool: "test_tool", args: { a: 1 } })).block, true);
+  assert.equal(s.asked, 1, "MCP prompt is frozen too");
+  delete MCP_POLICY.test_tool;
+  await s.say("fine, try again");
+  assert.equal(s.status, undefined);
+  assert.equal(await s.bash("rm notes.txt"), undefined);
+  assert.equal(s.asked, 2);
+  const recs = guardLog().filter((e) => e.session_id === "st-deny");
+  assert.deepEqual(recs.map((e) => [e.answer, e.auto]), [["deny", false], ["deny", true], ["deny", true], ["allow", false]],
+    "the user's no is manual; the frozen denials after it are automatic");
+}
+// automatic denials and headless denials do not freeze
+{
+  const s = session("st-auto");
+  assert.equal((await s.bash("git commit --amend")).block, true);
+  assert.equal(await s.bash("rm x"), undefined);
+  assert.equal(s.asked, 1);
+  const headless = session("st-headless", { hasUI: false });
+  assert.equal((await headless.bash("rm x")).block, true);
+  headless.ctx.hasUI = true;
+  assert.equal(await headless.bash("rm x"), undefined);
+  assert.equal(headless.asked, 1);
+}
+console.log("pi-guard freeze after denial: ok");
+
+// 3b: stop blocks every tool until /guard resume, and survives a reload
+{
+  const branch = [];
+  const s = session("st-stop", { branch });
+  await s.start();
+  await s.say("Stop.");
+  assert.match(s.status, /stop/i);
+  for (const [toolName, input] of [["bash", { command: "ls" }], ["read", { path: "x" }], ["mcp", { tool: "engram_mem_save", args: {} }], ["engram_mem_save", {}]]) {
+    const r = await s.tool(toolName, input);
+    assert.equal(r?.block, true, toolName);
+    assert.match(r.reason, /said stop/, toolName);
+  }
+  assert.equal(await s.broker("anything_tool", "script"), "deny");
+  await s.say("continue");
+  assert.equal((await s.bash("ls")).block, true, "only /guard resume clears a stop");
+  assert.equal(s.asked, 0);
+  assert.deepEqual(branch.filter((e) => e.customType === "pi-guard-state").map((e) => e.data.state), ["stopped"]);
+
+  const reloaded = session("st-stop", { branch });
+  await reloaded.start();
+  assert.equal((await reloaded.bash("ls")).block, true, "stopped after reload");
+  await reloaded.cmds.guard.handler("status", reloaded.ctx);
+  assert.match(reloaded.notes.at(-1), /stopped/);
+  await reloaded.cmds.guard.handler("resume", reloaded.ctx);
+  assert.equal(await reloaded.bash("ls"), undefined);
+  assert.equal(reloaded.status, undefined);
+  assert.equal(branch.filter((e) => e.customType === "pi-guard-state").at(-1).data.state, "normal");
+
+  const other = session("st-notstop");
+  await other.say("why did you stop?");
+  assert.equal(await other.bash("ls"), undefined);
+  const lead = session("st-leadstop");
+  await lead.say("stop, you're editing the wrong file");
+  assert.equal((await lead.bash("ls")).block, true);
+}
+console.log("pi-guard stop: ok");
+
+// 3c: an MCP yes covers that exact call (key order aside), not the next call of the same tool
+{
+  const s = session("st-receipt");
+  MCP_POLICY.test_tool = { rule: "test-prompt", action: "prompt", reason: "test tool" };
+  assert.equal(await s.tool("mcp", { tool: "test_tool", args: { a: 1, b: 2 } }), undefined);
+  assert.equal(await s.broker("test_tool", "proxy", { b: 2, a: 1 }), "allow_once");
+  assert.equal(s.asked, 1);
+  assert.equal(await s.tool("mcp", { tool: "test_tool", args: { a: 1 } }), undefined);
+  assert.equal(s.asked, 2);
+  assert.equal(await s.broker("test_tool", "direct", { a: 2 }), "allow_once");
+  assert.equal(s.asked, 3, "different arguments ask again");
+  delete MCP_POLICY.test_tool;
+}
+// the loop prompt shows the repeated commands, and any message starts a new window
+{
+  const s = session("st-loop");
+  for (const c of ["git status", "git status -sb", "git status --short"]) assert.equal(await s.bash(c), undefined);
+  await s.bash("git status -uall");
+  assert.equal(s.asked, 1);
+  assert.match(s.prompts[0], /git status -sb/);
+  assert.match(s.prompts[0], /git status --short/);
+  const t = session("st-loop2");
+  for (const c of ["git status", "git status", "git status"]) await t.bash(c);
+  await t.say("keep looking");
+  await t.bash("git status");
+  assert.equal(t.asked, 0);
+}
+// every record carries a fingerprint of the command and directory
+{
+  const s = session("st-fp");
+  await s.bash("rm  a.txt");
+  await s.bash("rm a.txt");
+  const recs = guardLog().filter((e) => e.session_id === "st-fp");
+  assert.equal(recs.length, 2);
+  assert.match(recs[0].fingerprint, /^[0-9a-f]{16}$/);
+  assert.equal(recs[0].fingerprint, recs[1].fingerprint, "whitespace does not change it");
+}
+console.log("pi-guard receipts, loop prompt, fingerprint: ok");
+
+// 3d, 3e: logged-only rules never prompt or block, and are logged with shadow: true
+const shadowOf = (command) => shadowRules(command).map(([n]) => n);
+for (const [command, want] of [
+  ['echo "starting the build" && make build', ["narration"]],
+  ["printf 'done\\n'; git status", ["narration"]],
+  ["echo hi | grep h", []],
+  ['echo "$X" && ls', []],
+  ["echo x > file && ls", []],
+  ["echo hi", []],
+  ["cd /repo && echo hi", []],
+  ["tmux kill-session -t work", ["live-tmux"]],
+  ["tmux send-keys -t other:1 'ls' Enter", ["live-tmux"]],
+  ["tmux list-sessions", []],
+  ["wb close FRAAS-1", ["live-wb"]],
+  ["wb list", []],
+  ["kubectl -n ns apply -f x.yaml", ["live-kubectl"]],
+  ["kubectl rollout restart deploy/x", ["live-kubectl"]],
+  ["kubectl config use-context prod", ["live-kubectl"]],
+  ["kubectl get pods -l app=x", []],
+  ["gcloud compute instances create x", ["live-gcloud"]],
+  ["gcloud projects add-iam-policy-binding p", []],
+  ["gcloud config set project p", ["live-gcloud"]],
+  ["gcloud config list", []],
+  ["terraform plan", ["live-tf"]],
+  ["terragrunt run-all apply", ["live-tf"]],
+  ["terraform fmt", []],
+  ["pkill node", ["live-kill"]],
+  ["kill -9 123", ["live-kill"]],
+  ["git worktree remove ../x", ["live-worktree"]],
+  ["git worktree list", []],
+]) assert.deepEqual(shadowOf(command), want, command);
+{
+  const s = session("st-shadow");
+  assert.equal(await s.bash("tmux kill-session -t work"), undefined);
+  assert.equal(await s.bash('echo "now building" && make build'), undefined);
+  assert.equal(s.asked, 0);
+  assert.equal((await s.bash("terraform destroy")), undefined, "existing prompt still asks");
+  assert.equal(s.asked, 1);
+  await s.bash("rm x && pkill node");
+  assert.equal(s.asked, 2);
+  const recs = guardLog().filter((e) => e.session_id === "st-shadow");
+  assert.deepEqual(recs.map((e) => [e.rules, e.shadow ?? false, e.shadow_rules ?? null, e.answer]), [
+    [["live-tmux"], true, null, "allow"],
+    [["narration"], true, null, "allow"],
+    [["terraform-destroy"], false, null, "allow"],
+    [["rm"], false, ["live-kill"], "allow"],
+  ]);
+}
+console.log("pi-guard logged-only rules: ok");
 EOF
