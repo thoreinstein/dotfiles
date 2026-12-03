@@ -39,7 +39,7 @@ assert.equal(detectClaims("Done. There are 6 unpushed commits. Want me to push?"
 // git commands map to the repo they act on and what they mean for push state
 assert.deepEqual(gitActions("git status -sb", "/r"), [{ repo: "/r", kind: "evidence" }]);
 assert.deepEqual(gitActions("cd /a && git commit -m x && git push", "/r"),
-  [{ repo: "/a", kind: "mutation" }, { repo: "/a", kind: "push" }]);
+  [{ repo: "/a", kind: "commit" }, { repo: "/a", kind: "push" }]);
 assert.deepEqual(gitActions("git -C /b log @{u}..", "/r"), [{ repo: "/b", kind: "evidence" }]);
 assert.deepEqual(gitActions("git rev-list --count origin/main..HEAD", "/r"), [{ repo: "/r", kind: "evidence" }]);
 assert.deepEqual(gitActions("git fetch; git rebase origin/main", "/r"),
@@ -67,6 +67,30 @@ assert.deepEqual(gitActions("cd sub && git status", "/r"), [{ repo: "/r/sub", ki
   assert.equal(isFresh(l, "/r"), true);
   observe(l, { command: "git push", cwd: "/r", isError: true });
   assert.equal(isFresh(l, "/r"), false, "a failed push (rejected, say) makes earlier evidence stale");
+}
+// Two kinds of push claim. "unpushed" (local is ahead) is true right after the agent's own commit
+// in this run with no push since. "pushed" (nothing unpushed, already pushed, up to date) asserts
+// the remote side and always needs fresh evidence.
+const polarity = (t) => detectClaims(t)[0]?.polarity;
+for (const t of ["Fixed — commit `0202df61`, local not pushed.", "5 commits ready, unpushed.", "Branch has 9 unpushed commits.", "main is 2 commits ahead of origin."])
+  assert.equal(polarity(t), "unpushed", t);
+for (const t of ["Nothing is unpushed.", "Worktree clean and synced; nothing uncommitted or unpushed.", "Everything is pushed.",
+  "Fixed in `58cd` — already pushed.", "Your branch is up to date with 'origin/main'.", "Nothing to push.", "Zero commits ahead of `origin/main`."])
+  assert.equal(polarity(t), "pushed", t);
+{
+  const l = createLedger();
+  observe(l, { command: "git commit -m x", cwd: "/r", isError: false });
+  assert.equal(isFresh(l, "/r", "unpushed"), true, "own commit this run: local is ahead");
+  assert.equal(isFresh(l, "/r", "pushed"), false, "but that says nothing about the remote");
+  observe(l, { command: "git push", cwd: "/r", isError: false });
+  assert.equal(isFresh(l, "/r", "unpushed"), false, "pushed since the commit");
+  assert.equal(isFresh(l, "/r", "pushed"), true);
+  observe(l, { command: "git commit -m y", cwd: "/r", isError: true });
+  assert.equal(isFresh(l, "/r", "unpushed"), false, "a failed commit is no evidence");
+  newRun(l);
+  observe(l, { command: "git commit -m z", cwd: "/r", isError: false });
+  newRun(l);
+  assert.equal(isFresh(l, "/r", "unpushed"), false, "a commit from an earlier run does not count");
 }
 console.log("pi-claims detector and ledger: ok");
 

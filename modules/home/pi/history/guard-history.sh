@@ -59,7 +59,7 @@ echo
 echo "## H3 stops in the last user message before a guard call, and the calls made after them"
 # Same rule as pi-guard isStop: the message opens with stop, halt or shut up.
 q "$defs"'
-  def isstop: ascii_downcase | sub("^[\\s\"'"'"'*_`>-]+"; "") | test("^((please|just|ok(ay)?|no)\\b[\\s,.!]*)*(stop|halt|shut\\s+up)\\b");
+  def isstop: ascii_downcase | sub("^[\\s\"'"'"'*_`>-]+"; "") | test("^((please|just|ok|okay|no|wait|hey|whoa|seriously|dude|now|god|damn|dammit|jfc|wtf|jesus|fuck|fucking|fuckin|i said( to)?|i told you( to)?)\\b[\\s,.!]*)*(stop|halt|shut\\s+up)\\b");
   map(select(.last_user_message != null))
   | (map(select(.last_user_message | isstop))) as $stops
   | (map(select((.last_user_message | isstop | not) and (.last_user_message | test("\\b(stop|halt)\\b"; "i")))) | unique_by(.session_id, .last_user_message)) as $mention

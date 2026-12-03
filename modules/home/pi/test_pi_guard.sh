@@ -571,8 +571,14 @@ const guardLog = () => readFileSync(join(homedir(), ".pi", "agent", "guard-log.j
 // a message that opens with stop, halt or shut up is a stop, whatever follows
 for (const t of ["stop", "Stop.", "STOP!", "  stop now ", "stop everything", "halt", "shut up", "Shut  up!!",
   "stop the server and restart it", "stop, you're editing the wrong file", "Stop! what are you doing",
-  "please stop", "just stop", "ok stop", "no, stop", "STOP STOP STOP", "halt everything"]) assert.equal(isStop(t), true, t);
-for (const t of ["don't stop", "why did you stop?", "stopwatch", "stopping point reached?", "", "go", "the stop phrase list", "shutdown the vm"]) assert.equal(isStop(t), false, t);
+  "please stop", "just stop", "ok stop", "no, stop", "STOP STOP STOP", "halt everything",
+  // missed by the first version, from real sessions
+  "fucking stop, you've already fucked up enough", "just fucking stop editing shit", "I SAID TO FUCKING STOP",
+  "just fucking stop guessing and focus on the split", "I said stop", "I told you to stop", "wait, stop", "jfc stop",
+  "Whoa whoa stop"]) assert.equal(isStop(t), true, t);
+for (const t of ["don't stop", "why did you stop?", "stopwatch", "stopping point reached?", "", "go", "the stop phrase list", "shutdown the vm",
+  "that doesn't mean keep going, answer me and then stop when I ask a question",
+  "JFC I CANNOT FUCKING STOP COMMITS FROM COMING IN", "I said the stop rule is fine"]) assert.equal(isStop(t), false, t);
 
 // denied clears on the next message; stopped only on resume
 assert.equal(nextState("normal", { type: "user-deny" }), "denied");
@@ -731,8 +737,20 @@ console.log("pi-guard receipts, loop prompt, fingerprint: ok");
 // 3d, 3e: logged-only rules never prompt or block, and are logged with shadow: true
 const shadowOf = (command) => shadowRules(command).map(([n]) => n);
 for (const [command, want] of [
+  // narration: commentary for the user inside a command, as echo text of 3+ words or a # comment
   ['echo "starting the build" && make build', ["narration"]],
-  ["printf 'done\\n'; git status", ["narration"]],
+  ['echo "Now I will check the logs"', ["narration"]],
+  ["cd x && # null_resource kubeconfig refreshes itself\nterraform fmt", ["narration"]],
+  ["ls # list the files here", ["narration"]],
+  // separators: short labels between the outputs of chained commands
+  ["printf 'done\\n'; git status", ["separator"]],
+  ["git status; echo ---; git log", ["separator"]],
+  ["echo; git log", ["separator"]],
+  ["git log; echo ====v1====; git log", ["separator"]],
+  // neither
+  ['echo "now building"', []],
+  ['git log --grep "#123 fixed here now"', []],
+  ["python3 - <<'EOF'\n# a comment in the script itself\nprint(1)\nEOF", []],
   ["echo hi | grep h", []],
   ['echo "$X" && ls', []],
   ["echo x > file && ls", []],
@@ -762,7 +780,7 @@ for (const [command, want] of [
 {
   const s = session("st-shadow");
   assert.equal(await s.bash("tmux kill-session -t work"), undefined);
-  assert.equal(await s.bash('echo "now building" && make build'), undefined);
+  assert.equal(await s.bash('echo "now building the thing" && make build'), undefined);
   assert.equal(s.asked, 0);
   assert.equal((await s.bash("terraform destroy")), undefined, "existing prompt still asks");
   assert.equal(s.asked, 1);

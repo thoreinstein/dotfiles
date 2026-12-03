@@ -1,11 +1,12 @@
-// replay - answer questions H6-H10 of the pi extension roadmap
+// replay - answer questions H6-H11 of the pi extension roadmap
 // (vault: working/pi/extension-roadmap-2026-12-03.md) from pi session files, using the same
 // functions the extensions run, so the counts match what they would have logged.
 //
-// Usage: node replay.ts [sessions dir] [--vault <path>] [--samples]
+// Usage: node replay.ts [sessions dir] [--vault <path>] [--samples] [--min-calls N]
 //   sessions dir  default ~/.pi/agent/sessions
 //   --vault       vault root for H8, default vault_path in ~/.config/obsidian-mcp/config.json
 //   --samples     also print session file, entry id and text for each hit (may hold work data)
+//   --min-calls   H11 lists models with at least this many bash calls, default 50
 //
 // Each file is read in line order. Branches in one file are not separated, so a claim on an
 // abandoned branch still counts. Behaviour shown is behaviour under the rules of the time.
@@ -19,6 +20,7 @@ import { createLedger, detectClaims, isFresh, isVaultWrite, newRun, observe } fr
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv.splice(i, i + 1 < argv.length && !argv[i + 1].startsWith("--") ? 2 : 1)[1] ?? true : undefined; };
 const samples = flag("--samples") !== undefined;
+const minCalls = Number(flag("--min-calls") ?? 50);
 let vault = flag("--vault");
 if (typeof vault !== "string") {
   try { vault = JSON.parse(readFileSync(join(homedir(), ".config", "obsidian-mcp", "config.json"), "utf8")).vault_path; } catch { vault = null; }
@@ -36,6 +38,7 @@ const textOf = (content) => (typeof content === "string" ? content : (content ??
 const tally = new Map();
 const bump = (key, n = 1) => tally.set(key, (tally.get(key) ?? 0) + n);
 const rules = new Map(); // rule -> { hits, sessions:Set, days: Map }
+const models = new Map(); // provider/model -> { bash, narration, separator }
 const shown = [];
 let sessionsRead = 0;
 
@@ -54,7 +57,8 @@ for (const file of files(root)) {
     if (e.type !== "message") continue;
     const m = e.message ?? {};
     if (m.role === "user") {
-      const text = textOf(m.content).trim();
+      // A skill run puts the skill's own text first; only what the user typed after it counts.
+      const text = textOf(m.content).replace(/^\s*<skill [\s\S]*?<\/skill>/, "").trim();
       bump("H9 user messages");
       if (isStop(text)) { bump("H9 stop"); if (samples) shown.push(`H9 stop\t${rel}\t${e.id}\t${text.slice(0, 120)}`); }
       else if (/\b(stop|halt)\b/i.test(text)) { bump("H9 mentions stop later, not a stop"); if (samples) shown.push(`H9 mention\t${rel}\t${e.id}\t${text.slice(0, 120)}`); }
@@ -63,13 +67,22 @@ for (const file of files(root)) {
       const blocks = Array.isArray(m.content) ? m.content : [];
       const calls = blocks.filter((b) => b.type === "toolCall");
       for (const c of calls) pending.set(c.id, c);
+      // H11: narration and separators per model, from the commands each model wrote.
+      const model = `${m.provider ?? "?"}/${m.model ?? "?"}`;
+      for (const c of calls.filter((x) => x.name === "bash")) {
+        const s = models.get(model) ?? { bash: 0, narration: 0, separator: 0 };
+        s.bash++;
+        for (const [rule] of shadowRules(String(c.arguments?.command ?? ""))) if (rule in s) s[rule]++;
+        models.set(model, s);
+      }
       if (calls.length) continue;
       // A message with no tool calls is a reply to the user: check its claims.
-      for (const { family, sentence } of detectClaims(textOf(blocks))) {
-        const fresh = family === "push" ? isFresh(ledger, lastRepo ?? cwd) : ledger.vaultRun === ledger.run;
-        bump(`H7 ${family} claims`);
-        bump(`H7 ${family} ${fresh ? "fresh" : "stale"}`);
-        if (samples && !fresh) shown.push(`H7 stale ${family}\t${rel}\t${e.id}\t${sentence.slice(0, 160)}`);
+      for (const { family, sentence, polarity } of detectClaims(textOf(blocks))) {
+        const kind = family === "push" ? `push-${polarity}` : family;
+        const fresh = family === "push" ? isFresh(ledger, lastRepo ?? cwd, polarity) : ledger.vaultRun === ledger.run;
+        bump(`H7 ${kind} claims`);
+        bump(`H7 ${kind} ${fresh ? "fresh" : "stale"}`);
+        if (samples && !fresh) shown.push(`H7 stale ${kind}\t${rel}\t${e.id}\t${sentence.slice(0, 160)}`);
       }
     } else if (m.role === "toolResult") {
       const call = pending.get(m.toolCallId);
@@ -120,7 +133,8 @@ for (const [rule, r] of [...rules].sort((a, b) => b[1].hits - a[1].hits || a[0].
   console.log(`${rule}\t${r.hits}\t${r.sessions.size}\t${busiest[0]} (${busiest[1]})`);
 }
 console.log("\n## H7 claims in replies (claims, fresh, stale)");
-for (const family of ["push", "obsidian"]) {
+console.log("# push-pushed: about the remote (nothing unpushed, already pushed); push-unpushed: local is ahead");
+for (const family of ["push-pushed", "push-unpushed", "obsidian"]) {
   console.log(`${family}\t${tally.get(`H7 ${family} claims`) ?? 0}\t${tally.get(`H7 ${family} fresh`) ?? 0}\t${tally.get(`H7 ${family} stale`) ?? 0}`);
 }
 console.log("\n## H8 direct file writes into the vault");
@@ -129,5 +143,10 @@ console.log("\n## H9 stop phrases in user messages");
 for (const k of ["H9 user messages", "H9 stop", "H9 mentions stop later, not a stop"]) console.log(`${k.slice(3)}\t${tally.get(k) ?? 0}`);
 console.log("\n## H10 edits of a file the session never read or wrote first");
 for (const k of ["H10 edits", "H10 edits with no earlier read"]) console.log(`${k.slice(4)}\t${tally.get(k) ?? 0}`);
+console.log(`\n## H11 narration by model (bash calls, narration, separator; models with ${minCalls}+ calls)`);
+const pct = (a, b) => `${Math.round((100 * a) / b)}%`;
+for (const [model, s] of [...models].filter(([, s]) => s.bash >= minCalls).sort((a, b) => b[1].bash - a[1].bash)) {
+  console.log(`${model}\t${s.bash}\t${s.narration} (${pct(s.narration, s.bash)})\t${s.separator} (${pct(s.separator, s.bash)})`);
+}
 if (tally.get("unreadable lines")) console.log(`\nunreadable lines\t${tally.get("unreadable lines")}`);
 if (samples) console.log(`\n## samples\n${shown.join("\n")}`);

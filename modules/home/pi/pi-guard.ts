@@ -251,9 +251,11 @@ export function check(tokens) {
 // normal: rules apply as usual. denied: the user just said no in a dialog, so anything that would
 // ask is denied without asking until their next message. stopped: the user's message opens with
 // stop, halt or shut up, so every tool call is blocked until /guard resume. Stop means stop: what
-// follows the word doesn't soften it, and a false stop costs one /guard resume. "stop" later in a
-// message ("why did you stop?", "don't stop") is not a stop.
-const STOP = /^(?:(?:please|just|ok(?:ay)?|no)\b[\s,.!]*)*(?:stop|halt|shut\s+up)\b/;
+// follows the word doesn't soften it, and a false stop costs one /guard resume. Lead-ins such as
+// "just", "wait", "I said to" and swearing don't hide it. "stop" later in a message ("why did you
+// stop?", "don't stop") is not a stop.
+const STOP_LEAD = "please|just|ok|okay|no|wait|hey|whoa|seriously|dude|now|god|damn|dammit|jfc|wtf|jesus|fuck|fucking|fuckin|i said(?: to)?|i told you(?: to)?";
+const STOP = new RegExp(`^(?:(?:${STOP_LEAD})\\b[\\s,.!]*)*(?:stop|halt|shut\\s+up)\\b`);
 
 export function isStop(text) {
   return STOP.test(String(text ?? "").toLowerCase().replace(/^[\s"'*_`>-]+/, ""));
@@ -288,22 +290,50 @@ function liveTarget(tokens) {
   return null;
 }
 
-// A lone echo or printf of literal text chained with other commands: commentary for the user,
-// placed where it has to be reviewed as part of the command.
-function narration(commands) {
+const letterWords = (text) => String(text).split(/\s+/).filter((w) => /[a-z]/i.test(w)).length;
+
+// The text of each unquoted shell comment, skipping heredoc bodies (script code, not the agent
+// talking). parse() drops comments, so this reads the raw command.
+function shellComments(command) {
+  const out = [];
+  let heredoc = null, quote = "";
+  for (const line of command.split("\n")) {
+    if (heredoc) { if (line.trim() === heredoc) heredoc = null; continue; }
+    let wordStart = true;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (quote) { if (c === quote) quote = ""; else if (c === "\\" && quote === '"') i++; continue; }
+      if (c === "'" || c === '"') { quote = c; wordStart = false; continue; }
+      if (c === "\\") { i++; wordStart = false; continue; }
+      if (c === "#" && wordStart) { out.push(line.slice(i + 1)); break; }
+      wordStart = /[\s;&|()]/.test(c);
+    }
+    const start = !quote && /<<-?\s*(['"]?)([A-Za-z_]\w*)\1/.exec(line);
+    if (start) heredoc = start[2];
+  }
+  return out;
+}
+
+// narration: commentary for the user inside a command, where it has to be reviewed as part of
+// the command: echo/printf of literal text with 3+ words, or a # comment with 3+ words.
+// separator: a shorter echo (`echo ---`, `echo "=== v1 ==="`, bare `echo`) between chained commands.
+function narration(commands, command) {
   const real = commands.filter((p) => { const t = strip(p[0] ?? []); return t.length && !NOISE.has(base(t[0])); });
-  if (real.length < 2) return false;
-  return real.some((p) => {
-    if (p.length !== 1) return false;
-    const t = strip(p[0]);
-    return (base(t[0]) === "echo" || base(t[0]) === "printf") && !t.slice(1).some((a) => /[$`<>]/.test(a));
-  });
+  const echoes = real.map((p) => strip(p[0])).filter((t, i) => real[i].length === 1
+    && (base(t[0]) === "echo" || base(t[0]) === "printf") && !t.slice(1).some((a) => /[$`<>]/.test(a)));
+  if (echoes.some((t) => letterWords(t.slice(1).join(" ")) >= 3)
+    || shellComments(command).some((c) => letterWords(c) >= 3)) return "narration";
+  if (real.length >= 2 && echoes.length) return "separator";
+  return null;
 }
 
 export function shadowRules(command) {
-  const commands = parse(String(command ?? ""));
+  command = String(command ?? "");
+  const commands = parse(command);
   const hits = [];
-  if (narration(commands)) hits.push(["narration", "echo or printf commentary chained into a command"]);
+  const talk = narration(commands, command);
+  if (talk === "narration") hits.push(["narration", "commentary inside a command (echo text or # comment)"]);
+  if (talk === "separator") hits.push(["separator", "echo separator between chained commands"]);
   for (const stage of commands.flat()) {
     const hit = liveTarget(stage);
     if (hit && !hits.some(([n]) => n === hit[0])) hits.push(hit);

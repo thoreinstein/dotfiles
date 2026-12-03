@@ -25,10 +25,14 @@ const VAULT_CLAIM = /\b(saved|wrote|written|put|created|added)\b[^.!?\n]{0,60}\b
 // Tools whose success means a note really was written: obsidian_deliver and the server's write tools.
 const VAULT_WRITE = /^obsidian_deliver$|obsidian[-_]?(mcp_)?obsidian_(create_note|append_note|replace_section|replace_in_note|insert_at_heading|update_frontmatter|move_note)$|^obsidian_(create_note|append_note|replace_section|replace_in_note|insert_at_heading|update_frontmatter|move_note)$/;
 
-// Claims in text: [{ family, sentence }], one per sentence that makes one.
+// A push claim about the remote side ("nothing unpushed", "already pushed", "up to date with origin").
+// Every other push claim says the local branch is ahead ("unpushed", "not pushed", "3 commits ahead").
+const PUSHED = /\bnothing\b[^.!?]{0,30}\b(unpushed|to push)\b|\bno unpushed\b|\b(all|everything)(?: is)? pushed\b|\balready pushed\b|\bup to date with\b|\b(zero|0|no) commits? ahead\b/i;
+
+// Claims in text: [{ family, sentence, polarity? }], one per sentence that makes one.
 export function detectClaims(text) {
   const sentences = String(text ?? "").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
-  return sentences.flatMap((sentence) => (PUSH_CLAIM.test(sentence) ? [{ family: "push", sentence }]
+  return sentences.flatMap((sentence) => (PUSH_CLAIM.test(sentence) ? [{ family: "push", sentence, polarity: PUSHED.test(sentence) ? "pushed" : "unpushed" }]
     : VAULT_CLAIM.test(sentence) ? [{ family: "obsidian", sentence }] : []));
 }
 
@@ -46,7 +50,7 @@ function words(segment) {
 }
 
 // What each git command in a shell line does to push state: [{ repo, kind }], kind being
-// "mutation", "evidence" or "push". `cd` and `git -C` move the repo.
+// "commit", "mutation", "evidence" or "push". `cd` and `git -C` move the repo.
 export function gitActions(command, cwd) {
   const out = [];
   let dir = cwd;
@@ -64,6 +68,7 @@ export function gitActions(command, cwd) {
     const sub = t[i], args = t.slice(i + 1);
     let kind = null;
     if (sub === "push") kind = "push";
+    else if (sub === "commit") kind = "commit";
     else if (MUTATIONS.has(sub)) kind = "mutation";
     else if (sub === "status"
       || ((sub === "log" || sub === "rev-list") && args.some((a) => a.includes("..") && UPSTREAM.test(a)))
@@ -89,16 +94,28 @@ export function observe(ledger, { command, cwd, isError }) {
   for (const { repo, kind } of actions) {
     const r = ledger.repos.get(repo) ?? {};
     ledger.seq++;
-    if (kind === "mutation" || (kind === "push" && isError)) r.mutated = ledger.seq;
-    else if (!isError) r.evidence = { seq: ledger.seq, run: ledger.run };
+    if (kind === "commit") {
+      r.mutated = ledger.seq;
+      if (!isError) r.committed = { seq: ledger.seq, run: ledger.run };
+    } else if (kind === "mutation" || (kind === "push" && isError)) r.mutated = ledger.seq;
+    else if (!isError) {
+      r.evidence = { seq: ledger.seq, run: ledger.run };
+      if (kind === "push") r.pushed = ledger.seq;
+    }
     ledger.repos.set(repo, r);
   }
   return actions;
 }
 
-export function isFresh(ledger, repo) {
+// polarity "pushed" (a claim about the remote) needs fresh evidence. "unpushed" (local is ahead)
+// is also true right after the agent's own successful commit in this run, with no push since.
+// A successful push backs only "pushed" claims: right after one, "unpushed" is contradicted.
+export function isFresh(ledger, repo, polarity = "pushed") {
   const r = ledger.repos.get(repo);
-  return Boolean(r?.evidence && r.evidence.run === ledger.run && r.evidence.seq > (r.mutated ?? 0));
+  const evidence = r?.evidence && r.evidence.run === ledger.run && r.evidence.seq > (r.mutated ?? 0);
+  if (polarity === "pushed") return Boolean(evidence);
+  if (evidence && r.evidence.seq !== r.pushed) return true;
+  return Boolean(r?.committed && r.committed.run === ledger.run && r.committed.seq > (r.pushed ?? 0));
 }
 
 function lastAssistantText(messages) {
@@ -149,12 +166,13 @@ export default function (pi: ExtensionAPI) {
     const repo = lastRepo ?? ctx.cwd;
     try {
       mkdirSync(dirname(LOG), { recursive: true });
-      for (const { family, sentence } of found) {
+      for (const { family, sentence, polarity } of found) {
         const push = family === "push";
         appendFileSync(LOG, JSON.stringify({
           timestamp: new Date().toISOString(),
           session_id: ctx.sessionManager.getSessionId(),
-          family, fresh: push ? isFresh(ledger, repo) : ledger.vaultRun === ledger.run, sentence, repo: push ? repo : null,
+          family, ...(push && { polarity }),
+          fresh: push ? isFresh(ledger, repo, polarity) : ledger.vaultRun === ledger.run, sentence, repo: push ? repo : null,
         }) + "\n");
       }
     } catch { /* measurement only */ }
