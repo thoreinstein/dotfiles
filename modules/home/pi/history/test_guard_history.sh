@@ -8,5 +8,5 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
-diff -u fixture-guard-history.expected <(./guard-history.sh fixture-guard-log.jsonl)
+diff -u fixture-guard-history.expected <(bash guard-history.sh fixture-guard-log.jsonl)
 echo "guard-history: ok"
