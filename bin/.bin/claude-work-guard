@@ -166,9 +166,13 @@ case "$tool" in
       [[ -n "$p" ]] || continue
       forgecloud_path "$p" && deny "an argument points under ~/src/forgecloud"
       vault_blocked "$p" && deny "vault path '$p' is work content"
+      # Quotes and backslashes can split a path in shell text; drop them first.
+      # `..` inside a vault path can't be classified, so it is denied.
+      unq="$(tr -d "\"'\\\\" <<<"$p")"
+      grep -qiE 'second_brain/([^[:space:]]*/)?\.\.(/|$)' <<<"$unq" && deny "vault path with '..' cannot be checked"
       while IFS= read -r v; do
         vault_blocked "$v" && deny "vault path '$v' is work content"
-      done < <(grep -oE 'second_brain/[^[:space:]"'"'"';|&)]*' <<<"$p" || true)
+      done < <(grep -oiE 'second_brain/[^[:space:];|&)]*' <<<"$unq" || true)
     done < <(jq -r '.. | strings' <<<"$tool_input")
     ;;
 

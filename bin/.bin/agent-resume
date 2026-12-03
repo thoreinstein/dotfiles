@@ -44,7 +44,7 @@ fi
 
 cd "$dir"
 case "$agent" in
-  agy) exec agy --resume "$id" ;;
+  agy) exec agy --conversation "$id" ;;
   claude) exec claude --resume "$id" ;;
   pi) exec pi --session "$id" ;;
   *)

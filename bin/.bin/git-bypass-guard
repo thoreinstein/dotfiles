@@ -48,8 +48,26 @@ if [[ "$agy" == "true" ]]; then
   # File tools that write: no edits to hook files or the repo's git config.
   if [[ "$name" =~ (write|edit|replace|change|create|delete|move|rename) ]]; then
     while IFS= read -r p; do
-      [[ "$p" =~ (^|/)\.git/(hooks(/|$)|config$) ]] && deny "agy tool '$name' writes '$p'; git hooks and git config are off limits"
+      # Lowercase and collapse // and /./ so case or dot tricks don't hide the path.
+      # The label loop repeats until no /./ is left (a single g pass leaves one of /././).
+      # Only s#/\./# drives the loop: s#/+#/# matches any single slash, so
+      # it would always count as a change and never end.
+      p="$(tr '[:upper:]' '[:lower:]' <<<"$p" | sed -E 's#//+#/#g
+:a
+s#/\./#/#g
+ta
+s#//+#/#g
+s#^\./##')"
+      [[ "$p" == *.git* && "$p" =~ (^|/)\.\.(/|$) ]] && deny "agy tool '$name' writes '$p'; a .git path with '..' cannot be checked"
+      [[ "$p" =~ (^|/)\.git/(hooks(/|$)|info(/|$)|config(\.worktree)?$)|(^|/)\.gitconfig$|(^|/)\.config/git/config$ ]] &&
+        deny "agy tool '$name' writes '$p'; git hooks and git config are off limits"
     done < <(jq -r '.. | strings' <<<"$args")
+  fi
+  # Typed terminal input can build a command over several calls, so a bypass
+  # token is denied on its own there, without needing a whole git command.
+  if grep -qiE -- '--no-verify|--no-gpg-sign|hookspath|gpgsign|gpg\.program|(^|[^a-z_])(skip|husky|lefthook|git_config_[a-z0-9_]*)=' \
+    < <(jq -r '[.. | objects | (.Input, .input) | strings] | .[]' <<<"$args"); then
+    deny "terminal input carries a git hook or signing bypass"
   fi
   command="$(jq -r '[.. | objects | (.CommandLine, .commandLine, .command_line, .command, .Command, .cmd, .Input, .input) | strings] | join("\n")' <<<"$args")"
 else
