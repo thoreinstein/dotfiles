@@ -69,6 +69,15 @@ let
   '';
 in
 {
+  imports = [ ../modules/home/officebar.nix ];
+
+  # Read by the MCP HTTP wrappers above.
+  sops.secrets = {
+    ynab_token = { };
+    kroger_client_secret = { };
+    mealie_token = { };
+  };
+
   launchd.agents = {
     # officed: the office daemon (github.com/thoreinstein/office_daemon). The
     # binary is not built by nix: it must keep a stable path and signing

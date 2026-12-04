@@ -21,7 +21,10 @@ let
   };
 in
 {
-  imports = [ ../modules/home/work.nix ];
+  imports = [
+    ../modules/home/officebar.nix
+    ../modules/home/work.nix
+  ];
 
   programs.pi-coding-agent = {
     settings = {
