@@ -80,9 +80,9 @@ One at a time:
 2. Run the checks the repo names (AGENTS.md, CLAUDE.md, Makefile) for the
    files you touched, and confirm they pass.
 3. Commit only the files for this fix. Follow the repo's commit convention:
-   read `git log --oneline` first, and in ForgeCloud repos use the Jira key as
-   the subject prefix (`FRAAS-NNNNN <what changed>`). One commit per comment;
-   comments that ask for the same change share one commit.
+   read `git log --oneline` first and match it, including any ticket-key
+   subject prefix the history uses. One commit per comment; comments that ask
+   for the same change share one commit.
 4. Note the short SHA against the comment.
 
 If a fix needs more than the comment asked for, or turns out wrong after two

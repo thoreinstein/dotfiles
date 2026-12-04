@@ -21,7 +21,8 @@ you can look up.
 
 - **Ticket note.** If `WB_NOTE` is set, read it: Description is the ask, Log
   is what happened, and it holds the PR link.
-- **Plan.** `obsidian_rag_query` for the ticket key or topic under
+- **Plan.** If `WB_NOTE` is set, the plan is `<KEY>-plan.md` in the same
+  folder. Otherwise `obsidian_rag_query` for the ticket key or topic under
   `working/<project>/`. A plan note is the strategy to compare against.
 - **What shipped.** The commits for this work: `git log --oneline` and
   `git diff --stat` over the range. If the PR is merged, use the merge or
@@ -43,8 +44,11 @@ Walk the layers in order and note each gap with its evidence:
 
 1. **Ask vs plan.** What did the plan miss, add or misread?
 2. **Plan vs shipped.** Which steps changed, got dropped or were added? Why?
+   If the plan has `## Done when`, which items were met, missed, or are still
+   deferred?
 3. **After the first PR.** Review rounds, fix-up commits, reverts. What did
-   each one catch that earlier steps should have?
+   each one catch that earlier steps should have? If the Log has a
+   `plan-review:` verdict, which of these did that review pass?
 4. **Workflow.** Where did time go: wrong assumptions, retries, waiting,
    missing context?
 

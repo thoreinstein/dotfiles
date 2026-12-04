@@ -14,20 +14,23 @@ uncommitted changes, use the working-tree mode at the end instead.
 
 ## Workflow
 
-1. **Fetch the PR.** Run `gh pr checkout <number-or-URL>` (or
-   `gh pr diff <n> > /tmp/pr.diff` if the user only wants a diff read, not a
-   checkout). If the user gave no number, run `gh pr list` first and ask which.
+1. **Fetch the PR without switching branches.** `git fetch origin pull/<n>/head`
+   (it only updates `FETCH_HEAD`). Read files with `git show FETCH_HEAD:<path>`.
+   Never `gh pr checkout`, switch branches or create a worktree: I do that. If
+   the user gave no number, run `gh pr list` first and ask which.
 
 2. **Orient.** Read the PR description with `gh pr view <n>`. Identify the base
    branch (`gh pr view <n> --json baseRefName`).
 
-3. **Read the changes.** Use `git diff <base>...HEAD` plus the quickfix
-   workflow: `git diff --name-status <base>...HEAD` to list files, then read
+3. **Read the changes.** Use `git diff origin/<base>...FETCH_HEAD` plus the quickfix
+   workflow: `git diff --name-status origin/<base>...FETCH_HEAD` to list files, then read
    each file in full around the changed hunks. Read enough surrounding code to
    judge the change in context, not just the diff lines.
 
-4. **Verify what can be verified.** Run the project's build, tests, and linters
-   if they are quick (< ~2 min). Report failures as findings.
+4. **Verify what can be verified.** Only if I've already checked out the PR's
+   branch (`git rev-parse HEAD` equals the PR head): run the project's build,
+   tests and linters if they are quick (< ~2 min) and report failures as
+   findings. Otherwise list the checks you'd run and leave them to me.
 
 5. **Report.** Write findings grouped by severity:
    - **Blocking** — bugs, broken edge cases, security issues, data loss risks.

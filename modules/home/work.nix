@@ -141,7 +141,6 @@ in
     sessionVariables.K9S_CONFIG_DIR = "$HOME/.config/k9s";
 
     file = {
-      ".pi/agent/skills/standup/SKILL.md".source = ./pi/skills/standup/SKILL.md;
       ".finicky.js".source = ./finicky.js;
       # Not programs.k9s: on darwin it writes to Library/Application Support, which K9S_CONFIG_DIR bypasses.
       ".config/k9s/config.yaml".source = ./k9s/config.yaml;
@@ -191,7 +190,6 @@ in
           "polaris@polaris" = true;
         };
       };
-      skills.standup = ./pi/skills/standup/SKILL.md;
     };
 
     pi-coding-agent = {

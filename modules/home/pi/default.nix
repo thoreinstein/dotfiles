@@ -4,7 +4,7 @@ let
   # (cat -> bat, ls -> eza) stay out: they change output the agent parses.
   agentAliases = lib.getAttrs [ "k" "tf" "tg" ] config.programs.zsh.shellAliases;
 
-  # Installed on every host. standup is work-only, in modules/home/work.nix.
+  # Installed on every host. Work-only skills are local files in ~/.pi/agent/skills/, not in this repo.
   skills = [ "ci-fix" "comment-best-practices" "compound" "how-to-write-a-sentence" "pr-comments" "pr-review" "rebase" ];
 in
 {
