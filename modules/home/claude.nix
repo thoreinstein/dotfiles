@@ -201,9 +201,7 @@ in
     skills = {
       ci-fix = ./pi/skills/ci-fix/SKILL.md;
       compound = ./pi/skills/compound/SKILL.md;
-      plan-review = ./pi/skills/plan-review/SKILL.md;
       rebase = ./pi/skills/rebase/SKILL.md;
-      wrap-up = ./pi/skills/wrap-up/SKILL.md;
     };
   };
 }

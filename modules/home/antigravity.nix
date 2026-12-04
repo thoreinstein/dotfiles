@@ -83,12 +83,10 @@ in
       brain-dump = fromClaudeCommand "brain-dump" ./claude/commands/brain-dump.md;
       ci-fix = ./pi/skills/ci-fix/SKILL.md;
       compound = ./pi/skills/compound/SKILL.md;
-      plan-review = ./pi/skills/plan-review/SKILL.md;
       pr-comments = ./pi/skills/pr-comments/SKILL.md;
       pr-review = ./pi/skills/pr-review/SKILL.md;
       rebase = ./pi/skills/rebase/SKILL.md;
       synthesize = fromClaudeCommand "synthesize" ./claude/commands/synthesize.md;
-      wrap-up = ./pi/skills/wrap-up/SKILL.md;
     };
   };
 
