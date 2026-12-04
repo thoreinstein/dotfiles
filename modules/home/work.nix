@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ lib, pkgs, username, homeDirectory, ... }:
 let
   pi = import ./pi/model.nix lib;
 
@@ -146,6 +146,20 @@ in
       ".config/k9s/config.yaml".source = ./k9s/config.yaml;
       ".config/k9s/aliases.yaml".source = ./k9s/aliases.yaml;
       ".config/k9s/skins/rose-pine.yaml".source = ./k9s/rose-pine.yaml;
+    };
+  };
+
+  # Watchdog for `wb factory` runs: reports a run whose driver died and retries failed
+  # notifications. wb comes from `go install`, not nix.
+  launchd.agents.wb-factory-doctor = {
+    enable = true;
+    config = {
+      ProgramArguments = [ "${homeDirectory}/go/bin/wb" "factory" "doctor" ];
+      # terminal-notifier is homebrew, tmux and wb are nix/go; none is on launchd's default PATH
+      EnvironmentVariables.PATH = "/opt/homebrew/bin:/etc/profiles/per-user/${username}/bin:${homeDirectory}/go/bin:/usr/bin:/bin";
+      StartInterval = 300;
+      RunAtLoad = true;
+      StandardErrorPath = "${homeDirectory}/.cache/wb-factory-doctor.log";
     };
   };
 

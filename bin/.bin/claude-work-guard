@@ -26,7 +26,7 @@ set -euo pipefail
 
 PERSONAL_ENGRAM_PROJECTS="dotfiles obsidian-mcp gemini-obsidian obsidian-backup workbench thoreinstein .claude .gemini .pi jimmyers myers pi-obsidian second_brain wiki"
 PERSONAL_VAULT_ENGRAM="dotfiles gemini-obsidian jimmyers myers obsidian-backup obsidian-mcp workbench thoreinstein"
-PERSONAL_VAULT_WORKING="dotfiles-nix finances health obsidian-mcp pi workbench"
+PERSONAL_VAULT_WORKING="dotfiles-nix finances health obsidian-mcp pi ticket-factory workbench"
 
 input="$(cat)"
 if ! agy="$(jq -r 'if type == "object" then has("toolCall") else error("not an object") end' <<<"$input" 2>/dev/null)"; then

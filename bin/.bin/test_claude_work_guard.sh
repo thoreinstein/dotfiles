@@ -71,6 +71,7 @@ expect allow mcp__obsidian-mcp__obsidian_read_note '{"file_path":"Presentations/
 expect allow Read '{"file_path":"/Users/me/src/thoreinstein/dotfiles/README.md"}'
 expect allow Read '{"file_path":"/Users/me/Documents/second_brain/working/health/x.md"}'
 expect allow Read '{"file_path":"/Users/me/Documents/second_brain/working/pi/extension-opportunities.md"}'
+expect allow Read '{"file_path":"/Users/me/Documents/second_brain/working/ticket-factory/intervention-analysis.md"}'
 expect deny Read '{"file_path":"/Users/me/src/forgecloud/saas/master/README.md"}'
 expect deny Edit '{"file_path":"/Users/me/Documents/second_brain/working/tf-env-saas-v2/onboarding-audit.md"}'
 expect deny Grep '{"pattern":"x","path":"/Users/me/Documents/second_brain/engram/saas"}'
