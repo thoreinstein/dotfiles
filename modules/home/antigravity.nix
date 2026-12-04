@@ -23,7 +23,7 @@ in
     # remote exa URL from programs.mcp.servers.
     # agy launches servers with a minimal PATH, so the bare `codegraph` and
     # `npx` (which needs node) from mcp.json get profile paths here.
-    mcpServers = lib.getAttrs [ "codegraph" "obsidian-mcp" "ynab" ] config.mcpServers // {
+    mcpServers = lib.getAttrs [ "codegraph" "obsidian-mcp" ] config.mcpServers // {
       codegraph = config.mcpServers.codegraph // {
         command = "${userBin}/codegraph";
         env.PATH = "${userBin}:/usr/bin:/bin";
@@ -51,8 +51,7 @@ in
     permissions = {
       # Read-only forms only, matching modules/home/claude.nix. `command(...)` is
       # a token-prefix match in Antigravity, so bare `command(git branch)` is
-      # omitted because it would also match `git branch -D`. ynab stays out so
-      # budget writes still prompt.
+      # omitted because it would also match `git branch -D`.
       allow = [
         "command(gh pr view)"
         "command(gh pr list)"

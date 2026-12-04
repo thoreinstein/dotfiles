@@ -6,12 +6,11 @@
 let
   shared = (builtins.fromJSON (builtins.readFile ./mcp.json)).mcpServers;
   mcpJson = builtins.toJSON { inherit (config) mcpServers; };
-  # ynab is personal; pi is the work harness, so it doesn't get it.
   # pi keeps MCP tools inside codemode by default; direct exposure declares
   # codegraph_explore beside read/bash (as mcp__codegraph__codegraph_explore)
   # so pi actually reaches for it.
   piMcpJson = builtins.toJSON {
-    mcpServers = removeAttrs config.mcpServers [ "ynab" ] // {
+    mcpServers = config.mcpServers // {
       codegraph = config.mcpServers.codegraph // {
         toolExposure.codegraph_explore = "direct";
       };
@@ -20,22 +19,6 @@ let
   # npx installs a github: package on first launch (clone + npm install + build).
   # That can outlast pi's 60s MCP startup timeout, so install it at switch time.
   obsidianMcpSpec = lib.last shared."obsidian-mcp".args;
-  # Claude Desktop launches servers without the shell env, so each wrapper sets its own
-  # PATH and reads its secret from sops-nix at start.
-  ynabMcp = pkgs.writeShellScript "ynab-mcp" ''
-    export PATH="${lib.makeBinPath [ pkgs.nodejs ]}:/usr/bin:/bin"
-    YNAB_API_TOKEN=$(cat ${config.sops.secrets.ynab_token.path})
-    export YNAB_API_TOKEN
-    exec npx -y ynab-mcp-server@0.4.1
-  '';
-  krogerMcp = pkgs.writeShellScript "kroger-mcp" ''
-    KROGER_CLIENT_SECRET=$(cat ${config.sops.secrets.kroger_client_secret.path})
-    export KROGER_CLIENT_SECRET
-    export KROGER_CLIENT_ID=personalmcpserver-bbcj1nxg
-    export KROGER_REDIRECT_URI=http://localhost:8000/callback
-    export KROGER_USER_ZIP_CODE=41075
-    exec ${pkgs.uv}/bin/uvx kroger-mcp
-  '';
 in
 {
   options.mcpServers = lib.mkOption {
@@ -44,13 +27,7 @@ in
   };
 
   config = {
-    mcpServers = shared // {
-      ynab = {
-        type = "stdio";
-        command = "${ynabMcp}";
-        args = [ ];
-      };
-    };
+    mcpServers = shared;
 
     programs.mcp = {
       enable = true;
@@ -119,14 +96,10 @@ in
                 pkgs.git
               ]
             }:/usr/bin:/bin" \
-            --arg ynab "${ynabMcp}" \
-            --arg kroger "${krogerMcp}" \
-            '{"obsidian-mcp": {command: $cmd, args: ["-y", $spec], env: {PATH: $path}},
-              ynab: {command: $ynab, args: []},
-              kroger: {command: $kroger, args: []}}')
+            '{"obsidian-mcp": {command: $cmd, args: ["-y", $spec], env: {PATH: $path}}}')
           tmp=$(mktemp "$(dirname "$cfg")/.claude_desktop_config.XXXXXX")
-          # mealie is the claude.ai connector now; drop the old stdio entry a previous switch wrote.
-          if [ -n "$entries" ] && ${pkgs.jq}/bin/jq --argjson e "$entries" '.mcpServers += $e | del(.mcpServers.mealie)' "$cfg" > "$tmp" && [ -s "$tmp" ]; then
+          # mealie, ynab and kroger are claude.ai connectors now; drop the old stdio entries a previous switch wrote.
+          if [ -n "$entries" ] && ${pkgs.jq}/bin/jq --argjson e "$entries" '.mcpServers += $e | del(.mcpServers.mealie, .mcpServers.ynab, .mcpServers.kroger)' "$cfg" > "$tmp" && [ -s "$tmp" ]; then
             if cmp -s "$tmp" "$cfg"; then rm -f "$tmp"; else chmod 600 "$tmp"; run mv "$tmp" "$cfg"; fi
           else
             rm -f "$tmp"

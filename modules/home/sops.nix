@@ -5,7 +5,8 @@
     sops
   ];
 
-  # Decrypted to ~/.config/sops-nix/secrets/<name>; MCP wrappers in mcp.nix read them.
+  # Decrypted to ~/.config/sops-nix/secrets/<name>; the Mac mini's MCP HTTP agents
+  # (hosts/Jims-Mac-mini.nix) read them.
   sops = {
     age.keyFile = "${config.xdg.configHome}/sops/age/keys.txt";
     defaultSopsFile = ../../sops/secrets.yaml;
