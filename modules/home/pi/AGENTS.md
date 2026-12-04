@@ -117,7 +117,8 @@ don't wait for me to stage anything.
 
 - macOS, managed declaratively with nix-darwin + home-manager. Everything declared in flake:
   nix packages + Homebrew casks (`modules/darwin/homebrew.nix`, `cleanup = "zap"`).
-- Two hosts: `Jims-Mac-mini` (user `myers`) and `mac-1QFL40HG` (user `jimmyers`).
+- Three hosts: `Jims-Mac-mini` (user `myers`), `mac-1QFL40HG` (user `jimmyers`) and
+  `Jims-MacBook-Air` (user `myers`).
   Use `$HOME` or host-configured user — never hardcode `/Users/<name>`.
 - Project tools (tofu, terragrunt, go, pre-commit, …) are already on PATH as mise shims: every
   command loads the directory's `.envrc` first. Call them by name. Don't build PATH from

@@ -52,6 +52,7 @@ Work machines also import `modules/home/work.nix`. That adds `gcloud auth login`
 |------|------|-------------|
 | `Jims-Mac-mini` | `myers` | Mac mini |
 | `mac-1QFL40HG` | `jimmyers` | MacBook |
+| `Jims-MacBook-Air` | `myers` | MacBook Air |
 
 Adding a new host: add it to the `hosts` table in `flake.nix` and create `hosts/<hostname>.nix`.
 
@@ -76,7 +77,8 @@ dotfiles/
 ├── Makefile               # bootstrap, switch, build, check, fmt, update, golden
 ├── hosts/
 │   ├── Jims-Mac-mini.nix  # Mac mini overrides (pi default)
-│   └── mac-1QFL40HG.nix   # MacBook overrides (omlx, imports work.nix)
+│   ├── mac-1QFL40HG.nix   # MacBook overrides (omlx, imports work.nix)
+│   └── Jims-MacBook-Air.nix # MacBook Air overrides (none yet)
 ├── modules/
 │   ├── darwin/
 │   │   ├── default.nix    # Users, fonts, nix settings

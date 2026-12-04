@@ -18,7 +18,7 @@ else
   JQ=(nix shell nixpkgs#jq -c jq)
 fi
 
-for h in "Jims-Mac-mini:myers" "mac-1QFL40HG:jimmyers"; do
+for h in "Jims-Mac-mini:myers" "mac-1QFL40HG:jimmyers" "Jims-MacBook-Air:myers"; do
   IFS=: read -r host user <<<"$h"
   mkdir -p "tests/pi/$host"
   for a in settings models; do

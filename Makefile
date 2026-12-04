@@ -25,6 +25,7 @@ build:
 build-all:
 	darwin-rebuild build --flake '.#Jims-Mac-mini'
 	darwin-rebuild build --flake '.#mac-1QFL40HG'
+	darwin-rebuild build --flake '.#Jims-MacBook-Air'
 
 check:
 	nix flake check

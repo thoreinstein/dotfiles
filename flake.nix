@@ -63,6 +63,7 @@
       hosts = {
         "Jims-Mac-mini" = "myers";
         "mac-1QFL40HG" = "jimmyers";
+        "Jims-MacBook-Air" = "myers";
       };
 
       mkDarwinHost =

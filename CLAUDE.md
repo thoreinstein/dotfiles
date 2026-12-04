@@ -20,7 +20,7 @@ Verification loop for any change: `make check` → `make build` → `make switch
 
 ## Architecture
 
-- `flake.nix` — single entry point. `hosts` table feeds `mkDarwinHost` and the `pi-config` check; two hosts today (`Jims-Mac-mini` / user `myers`, `mac-1QFL40HG` / user `jimmyers`), both `aarch64-darwin`.
+- `flake.nix` — single entry point. `hosts` table feeds `mkDarwinHost` and the `pi-config` check; three hosts today (`Jims-Mac-mini` / user `myers`, `mac-1QFL40HG` / user `jimmyers`, `Jims-MacBook-Air` / user `myers`), all `aarch64-darwin`.
 - `modules/darwin/` — shared system config (users, fonts, nix settings, `homebrew.nix`, macOS defaults in `system.nix`).
 - `modules/home/` — shared home-manager config (zsh, tmux, git, starship, ghostty, CLI tools, `bin.nix`).
 - `modules/home/nixvim/` — Neovim config split across 16 submodules (lsp, completion, formatting, treesitter, keymaps, ui, …). Add Neovim features here, not in a monolith.
