@@ -25,6 +25,8 @@ _: {
       "ghostty"
       "obsidian"
       "raycast"
+      # Cask, not nixpkgs: Raycast can't see apps in /nix/store, so its Shottr extension fails.
+      "shottr"
       "utm"
     ];
   };
