@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { default: guard, CODEGRAPH_NUDGE, MCP_POLICY, agentMessage, bypassReason, check, codeSearch, ghGrant, indexedRepo, mcpBypass, mcpPolicy } = await import(pathToFileURL(resolve(process.argv[2])).href);
+const { default: guard, CODEGRAPH_NUDGE, MCP_POLICY, agentMessage, bypassReason, check, codeSearch, commandFamily, ghGrant, indexedRepo, mcpBypass, mcpPolicy, unansweredQuestion } = await import(pathToFileURL(resolve(process.argv[2])).href);
 
 const call = (id) => ({ type: "toolCall", id, name: "bash", arguments: {} });
 const reply = (...content) => ({ type: "message", message: { role: "assistant", content } });
@@ -49,6 +49,20 @@ assert.equal(agentMessage(branch, "b/1", "b"), "second");
 assert.equal(agentMessage([reply({ type: "text", text: "one" }, { type: "text", text: "two" }, call("a"))], "a"), "one\ntwo");
 
 console.log("pi-guard agent_message: ok");
+
+assert.equal(commandFamily("bash", { command: "cd repo && git status -sb" }), "git status");
+assert.equal(commandFamily("bash", { command: "gh pr view 1" }), "gh pr");
+assert.equal(commandFamily("mcp", { tool: "jira_editJiraIssue", args: {} }), "jira_editJiraIssue");
+assert.equal(commandFamily("read", { path: "x" }), null);
+const questionBranch = [{ type: "message", message: { role: "user", content: "what happened?" } }];
+assert.equal(unansweredQuestion(questionBranch, "what happened?"), true);
+assert.equal(unansweredQuestion([...questionBranch, reply({ type: "text", text: "checking" }, call("a"))], "what happened?"), true);
+assert.equal(unansweredQuestion([...questionBranch,
+  { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "A bad command." }] } },
+], "what happened?"), false);
+assert.equal(unansweredQuestion(questionBranch, "run `echo ?`"), false);
+
+console.log("pi-guard log context helpers: ok");
 
 // commands that discard uncommitted work ask; harmless neighbours don't
 const rules = (cmd) => check(cmd.split(" ")).map(([name]) => name);
@@ -168,6 +182,10 @@ assert.match(bypassReason("firehydrant"), /firehydrant_list-incidents, firehydra
 
 const log = readFileSync(join(homedir(), ".pi", "agent", "guard-log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 assert.equal(log.length, 2);
+assert.equal(log[0].schema_version, 2);
+assert.deepEqual(log[0].context, { user_message: "", unanswered_question: false, turn_tool_calls: [], similar_calls_last_10: 0 });
+assert.deepEqual(log[1].context.turn_tool_calls.map((c) => c.command_family), ["curl"]);
+assert.equal(log[1].context.similar_calls_last_10, 1);
 assert.deepEqual(log.map((e) => [e.session_id, e.rules, e.requests, e.answer, e.auto]), [
   ["sess-1", ["mcp-bypass"], [{ host: "acme.atlassian.net", path: "/rest/api/3/issue/OPS-1", method: "GET" }], "deny", true],
   ["sess-1", ["mcp-bypass"], [{ host: "api.firehydrant.io", path: "/v1/incidents/42", method: "PATCH" }], "deny", true],
@@ -622,6 +640,89 @@ function session(id, { branch = [], hasUI = true } = {}) {
   return s;
 }
 
+// schema v2 records the prior-call context without replacing the original full user message
+{
+  const branch = [];
+  const s = session("log-context", { branch });
+  let stamp = 0;
+  const user = (text) => ({
+    type: "message", timestamp: new Date(1700000000000 + stamp++).toISOString(),
+    message: { role: "user", content: text },
+  });
+  const longMessage = `${"u".repeat(600)}?`;
+  branch.push(user(longMessage));
+  await s.bash("ls");
+  await s.bash("git status");
+  await s.bash("rm first");
+  let record = guardLog().filter((e) => e.session_id === "log-context").at(-1);
+  assert.equal(record.schema_version, 2);
+  assert.equal(record.last_user_message, longMessage);
+  assert.equal(record.context.user_message.length, 500);
+  assert.equal(record.context.user_message, longMessage.slice(0, 500));
+  assert.equal(record.context.unanswered_question, true);
+  assert.deepEqual(record.context.turn_tool_calls, [
+    { tool: "bash", command_family: "ls" },
+    { tool: "bash", command_family: "git status" },
+  ]);
+  assert.equal(record.context.similar_calls_last_10, 0);
+
+  await s.bash("git status");
+  await s.bash("rm second");
+  record = guardLog().filter((e) => e.session_id === "log-context").at(-1);
+  assert.equal(record.context.turn_tool_calls.length, 4);
+  assert.equal(record.context.similar_calls_last_10, 1);
+
+  branch.push({ type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Answered." }] } });
+  await s.bash("rm third");
+  record = guardLog().filter((e) => e.session_id === "log-context").at(-1);
+  assert.equal(record.context.unanswered_question, false);
+
+  branch.push(user("continue"));
+  await s.say("continue");
+  await s.bash("rm fourth");
+  record = guardLog().filter((e) => e.session_id === "log-context").at(-1);
+  assert.deepEqual(record.context.turn_tool_calls, []);
+  assert.equal(record.context.unanswered_question, false);
+}
+
+// only the previous ten calls participate in the similarity count
+{
+  const s = session("log-context-window");
+  await s.bash("rm old");
+  for (let i = 0; i < 10; i++) await s.bash(`ls ${i}`);
+  await s.bash("rm new");
+  const record = guardLog().filter((e) => e.session_id === "log-context-window" && e.args.command === "rm new").at(-1);
+  assert.equal(record.context.similar_calls_last_10, 0);
+  assert.equal(record.context.turn_tool_calls.length, 11);
+}
+
+// proxied MCP calls use the target tool as their command family
+{
+  const s = session("log-context-mcp");
+  MCP_POLICY.test_tool = { rule: "test-prompt", action: "prompt", reason: "test tool" };
+  await s.tool("mcp", { tool: "test_tool", args: { n: 1 } });
+  await s.tool("mcp", { tool: "test_tool", args: { n: 2 } });
+  delete MCP_POLICY.test_tool;
+  const record = guardLog().filter((e) => e.session_id === "log-context-mcp").at(-1);
+  assert.equal(record.context.similar_calls_last_10, 1);
+  assert.equal(record.context.turn_tool_calls[0].command_family, "test_tool");
+}
+// rebuilding on the first call after reload does not count the active or future sibling calls
+{
+  const branch = [
+    { type: "message", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content: "continue" } },
+    reply(call("t"), call("future")),
+  ];
+  branch[1].message.content[0].arguments = { command: "rm current" };
+  branch[1].message.content[1].arguments = { command: "git status" };
+  const s = session("log-context-reload", { branch });
+  await s.bash("rm current");
+  const record = guardLog().filter((e) => e.session_id === "log-context-reload").at(-1);
+  assert.deepEqual(record.context.turn_tool_calls, []);
+  assert.equal(record.context.similar_calls_last_10, 0);
+}
+console.log("pi-guard schema v2 log context: ok");
+
 // 3a: a no freezes prompts until the next message; plain commands still run
 {
   const s = session("st-deny");
@@ -904,4 +1005,7 @@ for (const [command, want] of [
   assert.ok(recs.some((e) => e.grant === "reply:o/r#618" && !e.auto), "the yes that made the grant is logged manual");
 }
 console.log("pi-guard session grants: ok");
+
+assert.ok(guardLog().every((e) => e.schema_version === 2), "every logging path writes schema_version");
+assert.ok(guardLog().every((e) => e.context && Array.isArray(e.context.turn_tool_calls)), "every logging path writes context");
 EOF

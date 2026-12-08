@@ -735,9 +735,25 @@ function mcpArgs(args) {
   try { return JSON.parse(args); } catch { return { raw: args }; }
 }
 
+const SCHEMA_VERSION = 2;
+const USER_MESSAGE_MAX = 500;
+const RECENT_CALLS = 10;
+
+const emptyLogContext = () => ({
+  user_message: "",
+  unanswered_question: false,
+  turn_tool_calls: [],
+  similar_calls_last_10: 0,
+});
+
 function appendLog(entry) {
   mkdirSync(dirname(LOG), { recursive: true });
-  appendFileSync(LOG, JSON.stringify({ timestamp: new Date().toISOString(), ...entry }) + "\n");
+  appendFileSync(LOG, JSON.stringify({
+    timestamp: new Date().toISOString(),
+    schema_version: SCHEMA_VERSION,
+    context: emptyLogContext(),
+    ...entry,
+  }) + "\n");
 }
 
 function userText(entry) {
@@ -751,6 +767,89 @@ function lastUserMessage(ctx) {
     if (e.type === "message" && e.message.role === "user" && (!latest || e.timestamp >= latest.timestamp)) latest = e;
   }
   return latest ? userText(latest) : "";
+}
+
+// A completed text-only response answers the question; narration beside a tool call does not.
+export function unansweredQuestion(branch, text) {
+  const plain = String(text ?? "").replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " ").trim();
+  const question = /\?(?:\s|$)/.test(plain)
+    || /^(?:who|what|when|where|why|how|can|could|would|should|is|are|am|do|does|did|will)\b/i.test(plain);
+  if (!question) return false;
+  let latestUser = -1;
+  for (let i = 0; i < branch.length; i++) {
+    const e = branch[i];
+    if (e.type === "message" && e.message.role === "user") latestUser = i;
+  }
+  return !branch.slice(latestUser + 1).some((e) => {
+    if (e.type !== "message" || e.message.role !== "assistant" || e.message.stopReason !== "stop") return false;
+    const blocks = Array.isArray(e.message.content) ? e.message.content : [];
+    return !blocks.some((b) => b.type === "toolCall")
+      && blocks.some((b) => b.type === "text" && b.text.trim());
+  });
+}
+
+// For bash, the first real command plus its subcommand. A proxied MCP call's family is the target tool.
+export function commandFamily(tool, input) {
+  if (tool === "mcp" && input?.tool) return String(input.tool);
+  if (tool !== "bash") return null;
+  return parse(String(input?.command ?? "")).map((p) => family(p[0])).find(Boolean) ?? null;
+}
+
+function trackedCall(tool, args) {
+  return { tool, command_family: commandFamily(tool, args) };
+}
+
+const sameFamily = (a, b) => a.tool === b.tool && a.command_family === b.command_family;
+
+// Top-level calls come from assistant blocks; nested calls only appear on their parent's result.
+function branchCalls(branch, activeToolCallId) {
+  const calls = [];
+  for (const e of branch) {
+    if (e.type !== "message") continue;
+    if (e.message.role === "assistant" && Array.isArray(e.message.content)) {
+      // On the first call after a reload, the current batch is visible but has not run yet.
+      if (e.message.content.some((b) => b.type === "toolCall" && b.id === activeToolCallId)) continue;
+      for (const b of e.message.content) {
+        if (b.type === "toolCall") calls.push(trackedCall(b.name, b.arguments));
+      }
+    } else if (e.message.role === "toolResult") {
+      for (const call of e.message.nestedCalls?.calls ?? []) calls.push(trackedCall(call.name, call.arguments));
+    }
+  }
+  return calls;
+}
+
+// A turn is the work since the latest user message, including all model responses in that run.
+function currentTurnCalls(branch, activeToolCallId) {
+  let latestUser = -1;
+  for (let i = 0; i < branch.length; i++) {
+    const e = branch[i];
+    if (e.type === "message" && e.message.role === "user") latestUser = i;
+  }
+  return branchCalls(branch.slice(latestUser + 1), activeToolCallId);
+}
+
+function captureCallContext(ctx, tool, input, toolCallId, histories, turns) {
+  const sid = ctx.sessionManager.getSessionId();
+  const branch = ctx.sessionManager.getBranch();
+  if (!histories.has(sid)) {
+    histories.set(sid, branchCalls(branch, toolCallId).slice(-RECENT_CALLS));
+    turns.set(sid, currentTurnCalls(branch, toolCallId));
+  }
+  if (!turns.has(sid)) turns.set(sid, []);
+  const history = histories.get(sid);
+  const turn = turns.get(sid);
+  const current = trackedCall(tool, input);
+  const message = lastUserMessage(ctx);
+  const context = {
+    user_message: message.slice(0, USER_MESSAGE_MAX),
+    unanswered_question: unansweredQuestion(branch, message),
+    turn_tool_calls: [...turn],
+    similar_calls_last_10: history.filter((call) => sameFamily(call, current)).length,
+  };
+  turn.push(current);
+  histories.set(sid, [...history, current].slice(-RECENT_CALLS));
+  return context;
 }
 
 const AGENT_MESSAGE_MAX = 1000;
@@ -797,6 +896,9 @@ export function indexedRepo(dir) {
 export default function (pi: ExtensionAPI) {
   // Per-session run of identical command families; edits and writes count as progress.
   const runs = new Map();
+  // Logging-only call history: ten recent calls per session, plus calls since the latest user message.
+  const histories = new Map();
+  const turnCalls = new Map();
   // The latest tool call, for MCP calls that reach only the adapter's approval event (no ctx there).
   let last = null;
   // MCP calls let through on a yes here, keyed by tool and exact arguments, so the adapter's
@@ -835,6 +937,7 @@ export default function (pi: ExtensionAPI) {
     try {
       appendLog({
         ...entry,
+        context: entry.context ?? emptyLogContext(),
         rules: [policy.rule],
         fingerprint: fingerprint(policy.tool, canonical(call.args)),
         last_user_message: ctx ? lastUserMessage(ctx) : null,
@@ -869,6 +972,7 @@ export default function (pi: ExtensionAPI) {
       const call = { args: request.args ?? {}, origin: request.origin, toolCallId: last?.toolCallId, parentToolCallId: last?.parentToolCallId };
       const [answer] = await decideMcp(policy, call, last?.ctx, {
         session_id: last?.sid ?? null, tool: request.prefixedToolName, args: request.args,
+        context: last?.context ?? emptyLogContext(),
       });
       return answer === "allow" ? "allow_once" : "deny";
     });
@@ -883,8 +987,9 @@ export default function (pi: ExtensionAPI) {
 
   // Every user message starts a new loop window, clears a freeze, or sets a stop.
   pi.on("input", async (event, ctx) => {
-    if (event.source === "extension") return;
     const sid = ctx.sessionManager.getSessionId();
+    turnCalls.set(sid, []);
+    if (event.source === "extension") return;
     runs.delete(sid);
     setState(sid, nextState(stateOf(sid), { type: "input", text: event.text }), ctx);
   });
@@ -900,10 +1005,13 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     const sid = ctx.sessionManager.getSessionId();
-    last = { sid, ctx, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId };
+    let context = emptyLogContext();
+    // Context is best-effort so a diagnostics problem cannot change the guard's verdict.
+    try { context = captureCallContext(ctx, event.toolName, event.input, event.toolCallId, histories, turnCalls); } catch { /* logging only */ }
+    last = { sid, ctx, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId, context };
     if (stateOf(sid) === "stopped") {
       try {
-        appendLog({ session_id: sid, tool: event.toolName, args: event.input, rules: ["stopped"], last_user_message: lastUserMessage(ctx), answer: "deny", auto: true });
+        appendLog({ session_id: sid, tool: event.toolName, args: event.input, rules: ["stopped"], context, last_user_message: lastUserMessage(ctx), answer: "deny", auto: true });
       } catch { /* blocked either way */ }
       return { block: true, reason: STOPPED };
     }
@@ -918,7 +1026,7 @@ export default function (pi: ExtensionAPI) {
         args, origin: proxied ? "proxy" : "direct",
         toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId,
       };
-      const [answer, reason] = await decideMcp(policy, call, ctx, { session_id: sid, tool: event.toolName, args: event.input });
+      const [answer, reason] = await decideMcp(policy, call, ctx, { session_id: sid, tool: event.toolName, args: event.input, context });
       if (answer === "deny") return { block: true, reason };
       if (policy.action === "prompt") {
         const key = receipt(policy.tool, args);
@@ -969,7 +1077,7 @@ export default function (pi: ExtensionAPI) {
         try {
           appendLog({
             session_id: sid, tool: event.toolName, args: event.input, rules: shadow, shadow: true, fingerprint: print,
-            last_user_message: lastUserMessage(ctx), answer: "allow", auto: true,
+            context, last_user_message: lastUserMessage(ctx), answer: "allow", auto: true,
           });
         } catch { /* measurement only: never blocks */ }
       }
@@ -1039,6 +1147,7 @@ export default function (pi: ExtensionAPI) {
         rules,
         ...(shadow.length && { shadow_rules: shadow }),
         fingerprint: print,
+        context,
         last_user_message: lastUserMessage(ctx),
         agent_message: agentMessage(ctx.sessionManager.getBranch(), event.toolCallId, event.parentToolCallId),
         ...(requests.length && { requests: requests.map(({ host, path, method }) => ({ host, path, method })) }),

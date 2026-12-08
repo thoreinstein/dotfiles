@@ -178,7 +178,6 @@ in
         "engram@engram" = true;
         "claude-notifications-go@claude-notifications-go" = true;
         "claude-hud@claude-hud" = true;
-        "caveman@caveman" = true;
       };
 
       # Work marketplaces (aic-ai, polaris) point at private repos; they live only in the
@@ -188,7 +187,6 @@ in
         engram.source = { source = "github"; repo = "Gentleman-Programming/engram"; };
         claude-notifications-go.source = { source = "github"; repo = "777genius/claude-notifications-go"; };
         claude-hud.source = { source = "github"; repo = "jarrodwatts/claude-hud"; };
-        caveman.source = { source = "github"; repo = "JuliusBrussee/caveman"; };
       };
     };
 

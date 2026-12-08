@@ -56,7 +56,6 @@ in
         "npm:@narumitw/pi-starship"
         "npm:@nicknisi/pi-handoff"
         "npm:gentle-engram"
-        "npm:pi-caveman"
         "npm:pi-ci-status"
         "npm:pi-rewind"
         "npm:pi-rtk-optimizer"
