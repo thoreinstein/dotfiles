@@ -17,6 +17,13 @@ let
         contextWindow = 131072;
         maxTokens = 32768;
       })
+      (pi.mkLocalModel {
+        id = "Qwen4-35B-A3B-oQ4e-mtp";
+        name = "Qwen4 A3B oQ4e (oMLX)";
+        # oMLX serves 1048576; same cap as above to bound KV-cache memory.
+        contextWindow = 131072;
+        maxTokens = 32768;
+      })
     ];
   };
 in

@@ -24,6 +24,22 @@
           "maxTokens": 32768,
           "name": "Qwen3.8 oQ4e (oMLX)",
           "reasoning": true
+        },
+        {
+          "contextWindow": 131072,
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "id": "Qwen4-35B-A3B-oQ4e-mtp",
+          "input": [
+            "text"
+          ],
+          "maxTokens": 32768,
+          "name": "Qwen4 A3B oQ4e (oMLX)",
+          "reasoning": true
         }
       ]
     },

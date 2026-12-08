@@ -9,6 +9,7 @@
   "enableInstallTelemetry": false,
   "enabledModels": [
     "omlx/Qwen3.8-27B-oQ4e-mtp",
+    "omlx/Qwen4-35B-A3B-oQ4e-mtp",
     "polaris/anthropic.Polaris.Model.Smart.High",
     "polaris/anthropic.Polaris.Model.Smart.Medium",
     "polaris/anthropic.Polaris.Model.Smart.Low",
