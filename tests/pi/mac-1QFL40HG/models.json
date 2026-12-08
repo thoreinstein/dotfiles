@@ -139,6 +139,10 @@
           "reasoning": true
         },
         {
+          "compat": {
+            "allowEmptySignature": true,
+            "forceAdaptiveThinking": true
+          },
           "contextWindow": 380000,
           "cost": {
             "cacheRead": 0,

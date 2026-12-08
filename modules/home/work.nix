@@ -97,13 +97,20 @@ let
         contextWindow = 380000;
         maxTokens = 32768;
       })
-      (pi.mkModel {
-        # Window sizes assumed from GLM53Flash, the other self-hosted model.
-        id = "anthropic.Moonshot.KimiK31Pro";
-        reasoning = true;
-        input = [ "text" "image" ];
-        contextWindow = 380000;
-        maxTokens = 32768;
+      (pi.mkModel
+        {
+          # Window sizes assumed from GLM53Flash, the other self-hosted model.
+          id = "anthropic.Moonshot.KimiK31Pro";
+          reasoning = true;
+          input = [ "text" "image" ];
+          contextWindow = 380000;
+          maxTokens = 32768;
+        } // {
+        # The gateway streams Kimi's thinking blocks without a signature.
+        compat = {
+          allowEmptySignature = true;
+          forceAdaptiveThinking = true;
+        };
       })
     ];
   };
