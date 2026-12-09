@@ -1065,9 +1065,12 @@ export default function (pi: ExtensionAPI) {
     }
     // A push or GitHub write chained with other commands hides in the prompt, so it must run alone.
     // `cd` and other NOISE (export, true, ...) don't count as another command.
-    const compound = hits.some(([n]) => n === "git-push" || n === "gh-write")
-      && stages.filter((s) => { const t = strip(s); return t.length && !NOISE.has(base(t[0])); }).length > 1;
+    const chained = stages.filter((s) => { const t = strip(s); return t.length && !NOISE.has(base(t[0])); }).length > 1;
+    const compound = chained && hits.some(([n]) => n === "git-push" || n === "gh-write");
     if (compound) hits.push(["outbound-compound", "git push or gh write chained with other commands"]);
+    // Likewise any git command that changes state (every git-* rule): one per call, never chained.
+    const gitCompound = chained && !compound && hits.some(([n]) => n.startsWith("git-"));
+    if (gitCompound) hits.push(["git-compound", "git command that changes state chained with other commands"]);
     const found = shadowRules(command);
     for (const hit of found) if (LIVE_ASK.has(hit[0]) || hit[0] === "narration") hits.push(hit);
     const shadow = found.map(([name]) => name).filter((n) => !LIVE_ASK.has(n) && n !== "narration");
@@ -1107,6 +1110,11 @@ export default function (pi: ExtensionAPI) {
         + "with nothing chained before or after it (no &&, ;, |, heredoc or $(...) other than the gh --body). "
         + "Run the other commands in a separate call first, then the push or gh command alone so the user sees "
         + "exactly what they are approving. Write a long PR body to a file first and pass --body-file.";
+    } else if (gitCompound) {
+      answer = "deny";
+      reason = "Denied by pi-guard: a git command that changes state (commit, checkout, rebase, reset, merge, "
+        + "restore, ...) must run as its own command, one git command per call, with nothing chained before "
+        + "or after it (no &&, ;, |, || or $(...)). Split this into separate calls, one at a time.";
     } else if (requests.length) {
       answer = "deny";
       reason = [...new Set(requests.map((r) => r.server))].map(bypassReason).join("\n\n");

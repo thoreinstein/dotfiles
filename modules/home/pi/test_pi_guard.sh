@@ -230,6 +230,7 @@ const verdict = async (command) => {
   if (/skipping hooks/.test(res.reason)) return "deny:hooks";
   if (/commit signing/.test(res.reason)) return "deny:sign";
   if (/never amend/.test(res.reason)) return "deny:amend";
+  if (/one git command per call/.test(res.reason)) return "deny:git-compound";
   if (/as its own command/.test(res.reason)) return "deny:compound";
   return "deny:other";
 };
@@ -313,6 +314,24 @@ for (const cmd of [
   "cat > f <<E'OF'\nit's\nEOF\ngit push",
   "cat > f <<\"E\"OF\nit's\nEOF\ngit push",
 ]) assert.equal(await verdict(cmd), "deny:compound", cmd);
+// a git command that changes state sharing a call with another command is denied too
+for (const cmd of [
+  "git checkout ORIG_HEAD -- $(git diff --name-only --diff-filter=U) && git diff --check; GIT_EDITOR=true git rebase --continue",
+  "git add -A && git commit -m x",
+  "git status; git reset --hard",
+  "git rebase main 2>&1 | tail -5",
+  "git stash drop || git status",
+  "make check && git commit -m x",
+  "git sync && git log --oneline -3",
+]) assert.equal(await verdict(cmd), "deny:git-compound", cmd);
+// read-only git chains, and a state change behind only a cd, still run
+for (const cmd of [
+  "git status -sb && git log --oneline -3",
+  "git diff --stat; git diff --check",
+  "git log --oneline | head -5",
+  "GIT_EDITOR=true git rebase --continue",
+]) assert.equal(await verdict(cmd), "allow", cmd);
+assert.equal(await verdict("cd /x && git commit -m x"), "ask");
 // a heredoc the guard can't be sure of fails closed: unterminated, or `<<` that may be arithmetic
 for (const cmd of [
   "cat > f <<'EOF'\nit's\nrm -rf x",
