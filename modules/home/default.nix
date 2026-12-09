@@ -7,6 +7,7 @@
     ./bin.nix
     ./claude.nix
     ./cli.nix
+    ./crate.nix
     ./direnv.nix
     ./engram-vault-sync.nix
     ./mcp.nix

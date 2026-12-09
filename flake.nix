@@ -34,6 +34,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # crate, the album recommender. Private repo: fetched over SSH like
+    # office-daemon.
+    crate = {
+      url = "git+ssh://git@github.com/thoreinstein/crate";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Quality Control
     git-hooks = {
       url = "github:cachix/git-hooks.nix";
