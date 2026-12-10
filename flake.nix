@@ -79,6 +79,7 @@
           system = "aarch64-darwin";
           modules = [
             ./modules/darwin
+            sops-nix.darwinModules.sops
             home-manager.darwinModules.home-manager
             {
               home-manager = {
@@ -99,7 +100,9 @@
                 };
               };
             }
-          ];
+          ]
+          # Per-host system config, for the hosts that have any.
+          ++ nixpkgs.lib.optional (builtins.pathExists ./hosts/darwin/${hostname}.nix) ./hosts/darwin/${hostname}.nix;
           specialArgs = {
             inherit inputs username;
             homeDirectory = "/Users/${username}";

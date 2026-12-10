@@ -54,7 +54,7 @@ Work machines also import `modules/home/work.nix`. That adds `gcloud auth login`
 | `mac-1QFL40HG` | `jimmyers` | MacBook |
 | `Jims-MacBook-Air` | `myers` | MacBook Air |
 
-Adding a new host: add it to the `hosts` table in `flake.nix` and create `hosts/<hostname>.nix`.
+Adding a new host: add it to the `hosts` table in `flake.nix` and create `hosts/<hostname>.nix`. System-level (nix-darwin) config for one host goes in `hosts/darwin/<hostname>.nix`, which the flake picks up when it exists.
 
 ## What's Included
 
@@ -76,13 +76,17 @@ dotfiles/
 ├── flake.lock
 ├── Makefile               # bootstrap, switch, build, check, fmt, update, golden
 ├── hosts/
+│   ├── darwin/
+│   │   └── Jims-Mac-mini.nix # Mac mini system config (AdGuard Home, power)
 │   ├── Jims-Mac-mini.nix  # Mac mini overrides (pi default)
 │   ├── mac-1QFL40HG.nix   # MacBook overrides (omlx, imports work.nix)
 │   └── Jims-MacBook-Air.nix # MacBook Air overrides (none yet)
 ├── modules/
 │   ├── darwin/
 │   │   ├── default.nix    # Users, fonts, nix settings
+│   │   ├── adguardhome.nix # services.adguardhome (launchd daemon)
 │   │   ├── homebrew.nix   # Casks managed by nix-darwin
+│   │   ├── sops.nix       # System secrets in /run/secrets
 │   │   └── system.nix     # macOS defaults (dock, keyboard, finder)
 │   └── home/
 │       ├── default.nix    # Home-manager entry point

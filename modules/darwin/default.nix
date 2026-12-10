@@ -1,8 +1,10 @@
 { lib, pkgs, username, homeDirectory, ... }:
 {
   imports = [
+    ./adguardhome.nix
     ./aerospace.nix
     ./homebrew.nix
+    ./sops.nix
     ./system.nix
   ];
 
