@@ -173,7 +173,8 @@ in
   mcpServers = {
     jira = {
       type = "http";
-      url = "https://mcp.atlassian.com/v1/mcp";
+      # v2 exposes a flat tools/list; the bare v2 URL uses discover/execute meta-tooling
+      url = "https://mcp.atlassian.com/v2/mcp?tools=all";
     };
     glean = {
       type = "http";
