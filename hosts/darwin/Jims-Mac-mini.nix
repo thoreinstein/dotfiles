@@ -22,8 +22,13 @@
       dns = {
         bind_hosts = [ "0.0.0.0" ];
         port = 53;
-        upstream_dns = [ "https://dns.quad9.net/dns-query" ];
-        bootstrap_dns = [ "9.9.9.9" "149.112.112.112" ];
+        upstream_dns = [
+          "https://dns.quad9.net/dns-query"
+          "https://security.cloudflare-dns.com/dns-query"
+          "[/localdomain/]192.168.1.1"
+        ];
+        local_ptr_upstreams = [ "192.168.1.1" ];
+        bootstrap_dns = [ "9.9.9.9" "149.112.112.112" "1.1.1.2" "1.0.0.2" ];
         cache_optimistic = true;
         ratelimit = 0;
       };
@@ -41,6 +46,15 @@
           id = 2;
         }
       ];
+      # Allowlist for the kids' school laptops' GoGuardian.
+      user_rules = [
+        "@@||goguardian.com^"
+        "@@||ws-goguardian.pusher.com^"
+      ];
+      filtering = {
+        safebrowsing_enabled = true;
+        parental_enabled = true;
+      };
       dhcp.enabled = false;
     };
   };
