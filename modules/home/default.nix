@@ -21,6 +21,7 @@
     ./pi
     ./ripgrep.nix
     ./sops.nix
+    ./ssh.nix
     ./starship.nix
     ./tmux.nix
     ./zoxide.nix
