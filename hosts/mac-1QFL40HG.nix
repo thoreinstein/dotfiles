@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, inputs, pkgs, ... }:
 let
   pi = import ../modules/home/pi/model.nix lib;
 
@@ -32,6 +32,10 @@ in
     ../modules/home/officebar.nix
     ../modules/home/work.nix
   ];
+
+  # The office CLI, for the Raycast extension in office_daemon. The mini gets
+  # it from office_daemon's scripts/install.sh instead.
+  home.packages = [ inputs.office-daemon.packages.${pkgs.stdenv.hostPlatform.system}.office ];
 
   programs.pi-coding-agent = {
     settings = {
