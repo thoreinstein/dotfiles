@@ -163,11 +163,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796905672,
-        "narHash": "sha256-S/yaJ5mKdEcM6TqKrKpQAHYGk2qxtTdx7oM7VxkFA8I=",
+        "lastModified": 1796908915,
+        "narHash": "sha256-3ilmTIv2C/DYrY6PeZXxcaT8cSMb2U9nLoe8kvxQRdg=",
         "ref": "refs/heads/main",
-        "rev": "bab912d8c2e9ad296a333d2ba71251f51bac8559",
-        "revCount": 84,
+        "rev": "1b431848857e41c898c8842810b1ba3a0f21b90f",
+        "revCount": 85,
         "type": "git",
         "url": "ssh://git@github.com/thoreinstein/office_daemon"
       },
