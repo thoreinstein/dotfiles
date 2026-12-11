@@ -247,6 +247,44 @@ test_go_rejects_bad_target() {
 }
 
 # shellcheck disable=SC2329
+test_set_moves_and_frees_old() {
+  new a
+  new b
+  bash "$TSLOT" assign a
+  bash "$TSLOT" assign b
+  bash "$TSLOT" set a 5
+  expect "$(slot a)" 5
+  expect "$(slot b)" 2
+  expect "$(tmux show-options -qv -t =a: @slot)" 5
+  new c
+  bash "$TSLOT" assign c
+  expect "$(slot c)" 1
+}
+
+# shellcheck disable=SC2329
+test_set_unslots_holder() {
+  new a
+  new "b [x]"
+  bash "$TSLOT" assign a
+  bash "$TSLOT" assign "b [x]"
+  bash "$TSLOT" set a 2
+  expect "$(slot a)" 2
+  expect "$(slot "b [x]")" ""
+  expect "$(tmux show-options -qv -t "=b [x]:" @slot)" ""
+}
+
+# shellcheck disable=SC2329
+test_set_rejects_bad_input() {
+  local err
+  new a
+  new home
+  if err=$(bash "$TSLOT" set a 0 2>&1); then return 1; fi
+  [[ "$err" == *usage* ]]
+  if bash "$TSLOT" set home 3 2>/dev/null; then return 1; fi
+  expect "$(slot home)" ""
+}
+
+# shellcheck disable=SC2329
 test_shellcheck() {
   command -v shellcheck >/dev/null || return 0
   shellcheck "$TSLOT"

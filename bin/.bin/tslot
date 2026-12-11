@@ -4,6 +4,8 @@
 #
 # Usage:
 #   tslot assign <session>   give a session the lowest free slot (tmux session-created hook)
+#   tslot set <session> <1-9>
+#                            move a session to that slot; the session holding it loses its slot
 #   tslot sync               assign every live session, most recently attached first
 #   tslot get <session>      print the session's slot, or nothing
 #   tslot go <1-9|home|dotfiles>
@@ -30,7 +32,7 @@ RESURRECT_LAST="$HOME/.local/share/tmux/resurrect/last"
 AEROSPACE="${TSLOT_AEROSPACE:-aerospace}"
 
 usage() {
-  echo "usage: tslot assign <session> | sync | get <session> | go <1-9|home|dotfiles>" >&2
+  echo "usage: tslot assign <session> | set <session> <1-9> | sync | get <session> | go <1-9|home|dotfiles>" >&2
   exit 2
 }
 
@@ -90,6 +92,25 @@ assign() {
   tmux set-option -t "=$name:" @slot "$n" 2>/dev/null || true
 }
 
+# Move a session to slot n. Whoever held n loses its slot.
+set_slot() {
+  local name="$1" n="$2" holder tmp
+  if pinned "$name"; then
+    echo "tslot: $name is pinned" >&2
+    return 1
+  fi
+  lock
+  holder=$(name_of "$n")
+  tmp=$(mktemp "$STATE.XXXXXX")
+  { key="$name" awk -F'\t' -v n="$n" '$1 != n && $2 != ENVIRON["key"]' "$STATE" 2>/dev/null || true; printf '%s\t%s\n' "$n" "$name"; } >"$tmp"
+  mv "$tmp" "$STATE"
+  unlock
+  tmux set-option -t "=$name:" @slot "$n" 2>/dev/null || true
+  if [[ -n "$holder" && "$holder" != "$name" ]]; then
+    tmux set-option -u -t "=$holder:" @slot 2>/dev/null || true
+  fi
+}
+
 sync_all() {
   local name
   while IFS= read -r name; do
@@ -119,6 +140,7 @@ go() {
 
 case "${1:-}" in
   assign) [[ $# -eq 2 ]] || usage; assign "$2" ;;
+  set) [[ $# -eq 3 && "$3" == [1-9] ]] || usage; set_slot "$2" "$3" ;;
   sync) sync_all ;;
   get) [[ $# -eq 2 ]] || usage; slot_of "$2" ;;
   go) [[ $# -eq 2 ]] || usage; go "$2" ;;

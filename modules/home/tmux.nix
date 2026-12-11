@@ -102,6 +102,8 @@ in
       # one, whoever creates it (ts, wb, resurrect). sync backfills sessions that predate this.
       set-hook -g session-created 'run-shell -b "tslot assign #{q:hook_session_name}"'
       run-shell -b 'tslot sync'
+      # Renumber the current session; the session holding that slot loses its number.
+      bind N command-prompt -p "Slot (1-9):" "run-shell 'tslot set #{q:session_name} \"%%\"'"
 
       # Turn on extended keys support
       set -g extended-keys on
