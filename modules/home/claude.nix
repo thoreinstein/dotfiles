@@ -197,6 +197,7 @@ in
 
     # Shared with pi, which installs the same files from modules/home/pi/default.nix.
     skills = {
+      adversarial-review = ./pi/skills/adversarial-review/SKILL.md;
       ci-fix = ./pi/skills/ci-fix/SKILL.md;
       compound = ./pi/skills/compound/SKILL.md;
       rebase = ./pi/skills/rebase/SKILL.md;

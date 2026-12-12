@@ -5,7 +5,7 @@ let
   agentAliases = lib.getAttrs [ "k" "tf" "tg" ] config.programs.zsh.shellAliases;
 
   # Installed on every host. Work-only skills are local files in ~/.pi/agent/skills/, not in this repo.
-  skills = [ "ci-fix" "comment-best-practices" "compound" "how-to-write-a-sentence" "pr-comments" "pr-review" "rebase" ];
+  skills = [ "adversarial-review" "ci-fix" "comment-best-practices" "compound" "how-to-write-a-sentence" "pr-comments" "pr-review" "rebase" ];
 in
 {
   programs.pi-coding-agent = {
