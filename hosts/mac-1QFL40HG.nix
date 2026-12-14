@@ -11,16 +11,9 @@ let
     compat.thinkingFormat = "qwen-chat-template";
     models = [
       (pi.mkLocalModel {
-        id = "Qwen3.8-27B-oQ4e-mtp";
-        name = "Qwen3.8 oQ4e (oMLX)";
-        # oMLX serves 262144; capped at half to bound KV-cache memory.
-        contextWindow = 131072;
-        maxTokens = 32768;
-      })
-      (pi.mkLocalModel {
         id = "Qwen4-35B-A3B-oQ4e-mtp";
         name = "Qwen4 A3B oQ4e (oMLX)";
-        # oMLX serves 1048576; same cap as above to bound KV-cache memory.
+        # oMLX serves 1048576; capped to bound KV-cache memory.
         contextWindow = 131072;
         maxTokens = 32768;
       })
@@ -40,7 +33,7 @@ in
   programs.pi-coding-agent = {
     settings = {
       defaultProvider = "omlx";
-      defaultModel = "Qwen3.8-27B-oQ4e-mtp";
+      defaultModel = "Qwen4-35B-A3B-oQ4e-mtp";
       # First in pi's model picker.
       enabledModels = lib.mkBefore (pi.mkEnabledModels [ "omlx" ] { inherit omlx; });
     };
