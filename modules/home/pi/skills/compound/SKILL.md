@@ -21,9 +21,11 @@ you can look up.
 
 - **Ticket note.** If `WB_NOTE` is set, read it: Description is the ask, Log
   is what happened, and it holds the PR link.
-- **Plan.** If `WB_NOTE` is set, the plan is `<KEY>-plan.md` in the same
-  folder. Otherwise `obsidian_rag_query` for the ticket key or topic under
-  `working/<project>/`. A plan note is the strategy to compare against.
+- **Plan.** If `WB_NOTE` is set, the plan is `plan.md` in the same
+  folder. Otherwise derive the folder from the cwd
+  (`working/<org>/<repo>/<worktree>/plan.md`) or `obsidian_rag_query`
+  for the ticket key or topic under `working/`. A plan note is the
+  strategy to compare against.
 - **What shipped.** The commits for this work: `git log --oneline` and
   `git diff --stat` over the range. If the PR is merged, use the merge or
   squash commit on the default branch. If the range is unclear, ask for it.
