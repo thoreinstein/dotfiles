@@ -19,6 +19,7 @@
     ./gpg.nix
     ./nixvim
     ./pi
+    ./raycast.nix
     ./ripgrep.nix
     ./sops.nix
     ./ssh.nix

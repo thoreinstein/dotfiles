@@ -1,0 +1,30 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "tmux-sessions",
+  "title": "tmux Sessions",
+  "description": "Switch Ghostty to a tmux session",
+  "icon": "icon.png",
+  "author": "thoreinstein",
+  "license": "MIT",
+  "platforms": ["macOS"],
+  "commands": [
+    {
+      "name": "switch-session",
+      "title": "Switch tmux Session",
+      "description": "List live tmux sessions and switch to one",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.16.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "dev": "ray develop",
+    "build": "ray build -e dist"
+  }
+}

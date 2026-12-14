@@ -285,6 +285,34 @@ test_set_rejects_bad_input() {
 }
 
 # shellcheck disable=SC2329
+test_switch_no_server_no_create() {
+  bash "$TSLOT" switch a
+  if tmux has-session 2>/dev/null; then echo "server started"; return 1; fi
+  grep -qx "workspace T" "$TEST_DIR/aero.log"
+}
+
+# shellcheck disable=SC2329
+test_switch_missing_session() {
+  new a
+  bash "$TSLOT" switch b
+  grep -qx "workspace T" "$TEST_DIR/aero.log"
+}
+
+# shellcheck disable=SC2329
+test_switch_exact_name() {
+  new "api [x]"
+  bash "$TSLOT" switch "api [x]"  # no client attached: exits 0 after focusing T
+  grep -qx "workspace T" "$TEST_DIR/aero.log"
+}
+
+# shellcheck disable=SC2329
+test_switch_requires_name() {
+  local err
+  if err=$(bash "$TSLOT" switch 2>&1); then return 1; fi
+  [[ "$err" == *usage* ]]
+}
+
+# shellcheck disable=SC2329
 test_shellcheck() {
   command -v shellcheck >/dev/null || return 0
   shellcheck "$TSLOT"

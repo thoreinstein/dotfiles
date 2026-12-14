@@ -123,7 +123,7 @@
             in
             pkgs.runCommand "script-tests"
               {
-                nativeBuildInputs = with pkgs; [ bash git jq gnugrep gnused coreutils gawk tmux flock ];
+                nativeBuildInputs = with pkgs; [ bash git jq gnugrep gnused coreutils gawk tmux flock nodejs_24 ];
               } ''
               mkdir -p test-bin
               cp ${./bin/.bin/ts} test-bin/ts
@@ -138,6 +138,11 @@
               cp ${./bin/.bin/tslot} test-bin/tslot
               cp ${./bin/.bin/test_tslot.sh} test-bin/test_tslot.sh
               bash test-bin/test_tslot.sh
+              # The test imports ../src/sessions.ts, so keep that layout.
+              mkdir -p raycast/src raycast/test
+              cp ${./raycast/tmux-sessions/src/sessions.ts} raycast/src/sessions.ts
+              cp ${./raycast/tmux-sessions/test/sessions.test.ts} raycast/test/sessions.test.ts
+              node --test raycast/test/sessions.test.ts
               touch $out
             '';
 

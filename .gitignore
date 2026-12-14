@@ -21,3 +21,7 @@ result
 .direnv/
 .claude/settings.local.json
 .pre-commit-config.yaml
+
+# Raycast extension builds
+raycast/*/node_modules/
+raycast/*/dist/
