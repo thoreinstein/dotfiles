@@ -33,6 +33,8 @@ in
       # Global Claude Code instructions. RTK.md (imported from CLAUDE.md) is written by rtk itself.
       ".claude/CLAUDE.md".source = ./claude/CLAUDE.md;
       ".claude/keybindings.json".source = ./claude/keybindings.json;
+      # Shared ticket rules, @-imported from CLAUDE.md.
+      ".claude/TICKETS.md".source = ./agents/tickets.md;
     };
   };
 

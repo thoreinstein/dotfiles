@@ -48,6 +48,9 @@ in
       colorScheme = "terminal";
     };
 
+    # Shared ticket rules; the module writes ~/.gemini/GEMINI.md.
+    context.GEMINI = ./agents/tickets.md;
+
     permissions = {
       # Read-only forms only, matching modules/home/claude.nix. `command(...)` is
       # a token-prefix match in Antigravity, so bare `command(git branch)` is

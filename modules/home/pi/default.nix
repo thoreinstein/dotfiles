@@ -21,7 +21,13 @@ in
       pkgs.git
     ];
 
-    context = ./AGENTS.md;
+    # pi's context is one file, so the shared ticket rules (modules/home/agents/
+    # tickets.md, also imported by Claude and Antigravity) are concatenated at
+    # build time. Claude and Antigravity get the same file through their own
+    # context wiring.
+    context = pkgs.writeText "pi-agents" (
+      builtins.readFile ./AGENTS.md + "\n" + builtins.readFile ../agents/tickets.md
+    );
 
     settings = {
       defaultTools = [ "+codemode" ];

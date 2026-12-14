@@ -56,25 +56,6 @@ folder automatically; never edit that folder. Layout and note templates are in
   summaries, how-tos) go in `working/<project>/`. Check for an existing note first and update it
   rather than creating a duplicate.
 
-## Workbench tickets
-
-`wb start` launches pi with `WB_TICKET` (ticket ID) and, when a vault is configured, `WB_NOTE`
-(path to that ticket's working note in the vault). If `WB_NOTE` is set:
-
-- Read the note at the start of a session.
-- Keep `## Log` current: append a dated line (one or two sentences) when a decision is made,
-  something non-obvious is found, a milestone is reached, or work stops with something unfinished.
-  Include the PR link once one exists.
-  - Date each line from `date +%F` run in the same turn, never from memory or another note. Append under the
-    note's existing `## Log` heading; if it's missing, duplicated or malformed, tell me instead of adding another.
-- Leave Summary, Description and Notes alone — they come from Jira.
-- Engram stays canonical for decisions (`mem_save`). The note is the ticket's running record.
-- Keep the Jira ticket current too, not just the note. Post a Jira comment (Jira MCP only) when a
-  plan lands, when you find something non-obvious or a discrepancy with the ticket (duplicate
-  ticket, missing artifact, wrong assumption), when a PR opens, and when work blocks. Content must
-  be team-visible and repo-relevant: no vault paths, `[[links]]`, or local-machine references.
-  Draft the comment in chat and post it only after I approve; others see it.
-
 ## No
 
 - Don't run any git command that changes state (commit, push, pull, rebase, merge, reset,

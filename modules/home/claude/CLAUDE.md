@@ -91,3 +91,4 @@ No `.codegraph/` directory — skip CodeGraph entirely. Indexing is user's decis
 - **Token stack:** RTK (92% CLI filtering).
 
 @RTK.md
+@TICKETS.md
