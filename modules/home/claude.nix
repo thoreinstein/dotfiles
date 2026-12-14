@@ -202,7 +202,14 @@ in
       adversarial-review = ./pi/skills/adversarial-review/SKILL.md;
       ci-fix = ./pi/skills/ci-fix/SKILL.md;
       compound = ./pi/skills/compound/SKILL.md;
+      create-ticket = ./pi/skills/create-ticket/SKILL.md;
+      docs-review = ./pi/skills/docs-review/SKILL.md;
+      plan-review = ./pi/skills/plan-review/SKILL.md;
       rebase = ./pi/skills/rebase/SKILL.md;
+      ticket-implement = ./pi/skills/ticket-implement/SKILL.md;
+      ticket-plan = ./pi/skills/ticket-plan/SKILL.md;
+      ticket-pr = ./pi/skills/ticket-pr/SKILL.md;
+      wrap-up = ./pi/skills/wrap-up/SKILL.md;
     };
   };
 }

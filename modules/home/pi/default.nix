@@ -4,8 +4,9 @@ let
   # (cat -> bat, ls -> eza) stay out: they change output the agent parses.
   agentAliases = lib.getAttrs [ "k" "tf" "tg" ] config.programs.zsh.shellAliases;
 
-  # Installed on every host. Work-only skills are local files in ~/.pi/agent/skills/, not in this repo.
-  skills = [ "adversarial-review" "ci-fix" "comment-best-practices" "compound" "how-to-write-a-sentence" "pr-comments" "pr-review" "rebase" ];
+  # Installed on every host, ticket workflow skills included. Skills that stay
+  # machine-local are files in ~/.pi/agent/skills/, not in this repo.
+  skills = [ "adversarial-review" "ci-fix" "comment-best-practices" "compound" "create-ticket" "docs-review" "how-to-write-a-sentence" "plan-review" "pr-comments" "pr-review" "rebase" "ticket-implement" "ticket-plan" "ticket-pr" "wrap-up" ];
 in
 {
   programs.pi-coding-agent = {
