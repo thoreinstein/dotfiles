@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796992870,
-        "narHash": "sha256-c4RPP5NtL/jtyCvSJj3l3v0mx9waj0S3UNIJrqYXNEw=",
+        "lastModified": 1797257340,
+        "narHash": "sha256-qIu8UCtEai68d6FZQPAxAGgB3XteatkSwn+6I8xO25U=",
         "ref": "refs/heads/main",
-        "rev": "53d7bd2dfe320cbf9802634a07fcd489a62ab30e",
-        "revCount": 31,
+        "rev": "db4127f23658878b6acadffad1f93a9310a07090",
+        "revCount": 32,
         "type": "git",
         "url": "ssh://git@github.com/thoreinstein/crate"
       },
