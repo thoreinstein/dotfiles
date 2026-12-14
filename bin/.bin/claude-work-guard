@@ -9,15 +9,16 @@
 #   engram   a `project` argument that is not a personal project, all_projects,
 #            lookups by id (no project to check), and any call made from a
 #            directory under ~/src/forgecloud
-#   vault    notes under engram/ and working/ unless the folder is personal,
-#            and everything under ForgeRock/;
+#   vault    notes under engram/ unless the folder is personal, notes under
+#            working/ or projects/ unless the org is personal, and everything
+#            under ForgeRock/;
 #            applies to the obsidian-mcp tools, file/search tools and paths
 #            named in shell commands
 #   forgecloud  any file path or shell command under ~/src/forgecloud
 #
-# The personal lists below are allowlists, so a new work project is blocked
-# until someone adds it. Search results from obsidian_rag_query can still
-# surface work notes; that needs a server-side filter in obsidian-mcp.
+# The org and engram lists below are allowlists, so a new work project is
+# blocked until someone adds it. Search results from obsidian_rag_query can
+# still surface work notes; that needs a server-side filter in obsidian-mcp.
 #
 # Reads the hook JSON on stdin: Claude Code ({tool_name, tool_input, cwd}) or
 # Antigravity ({toolCall: {name, args}, cwd, workspacePaths}).
@@ -26,7 +27,10 @@ set -euo pipefail
 
 PERSONAL_ENGRAM_PROJECTS="dotfiles obsidian-mcp gemini-obsidian obsidian-backup workbench thoreinstein .claude .gemini .pi jimmyers myers pi-obsidian second_brain wiki"
 PERSONAL_VAULT_ENGRAM="dotfiles gemini-obsidian jimmyers myers obsidian-backup obsidian-mcp workbench thoreinstein"
-PERSONAL_VAULT_WORKING="dotfiles dotfiles-nix finances health obsidian-mcp pi ticket-factory workbench"
+# Org folders under ~/src double as vault folders: working/<org>/ mirrors
+# ~/src/<org>/ and projects/<org>/ holds non-repo projects. Only personal
+# orgs are readable here.
+PERSONAL_ORGS="thoreinstein"
 
 input="$(cat)"
 if ! agy="$(jq -r 'if type == "object" then has("toolCall") else error("not an object") end' <<<"$input" 2>/dev/null)"; then
@@ -106,10 +110,11 @@ vault_blocked() {
       [[ "$p" != engram && -n "$sub" ]] && in_list "$sub" "$PERSONAL_VAULT_ENGRAM" && return 1
       return 0
       ;;
-    working | working/*)
-      local sub="${p#working/}"
+    working | working/* | projects | projects/*)
+      local sub="${p#*/}"
+      [[ "$p" == "$sub" ]] && return 0
       sub="${sub%%/*}"
-      [[ "$p" != working && -n "$sub" ]] && in_list "$sub" "$PERSONAL_VAULT_WORKING" && return 1
+      in_list "$sub" "$PERSONAL_ORGS" && return 1
       return 0
       ;;
     forgerock | forgerock/*)
