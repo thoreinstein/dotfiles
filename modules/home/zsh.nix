@@ -77,6 +77,9 @@
 
       tf = "tofu";
       tg = "terragrunt";
+
+      # workbench; zsh expands the alias when completing, so wbf<Tab> completes too
+      wbf = "wb factory";
     };
 
     initContent = lib.mkMerge [
@@ -139,7 +142,7 @@
           fi
           [[ -f "$cache" ]] && source "$cache"
         }
-        for cmd in cascade rig gt forge; do
+        for cmd in cascade rig gt forge wb; do
           [[ -x $(command -v "$cmd") ]] && _cache_completion "$cmd"
         done
         unfunction _cache_completion
