@@ -265,43 +265,28 @@ function branchOf(dir) {
   } catch { return null; }
 }
 
-// The commit options the factory grant accepts. Everything else keeps the hit, since check misses
-// some spellings git accepts (`--am` for --amend, `--no-g` for --no-gpg-sign, `-nm'a b'`).
-const COMMIT_FLAGS = new Set(["-a", "--all", "-q", "--quiet", "-s", "--signoff", "--allow-empty"]);
-const COMMIT_VALUE = new Set(["-m", "--message", "-F", "--file"]);
-function plainCommitArgs(args) {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--") return true;
-    if (COMMIT_VALUE.has(a)) { if (++i >= args.length) return false; continue; }
-    if (!a.startsWith("-") || COMMIT_FLAGS.has(a) || /^--(message|file)=/.test(a)) continue;
-    // A short cluster such as -am x or -mx: flags from a, q, s, then m or F taking the rest or the next token.
-    const c = /^-([aqs]*)(?:([mF])([\s\S]*))?$/.exec(a);
-    if (!c || (!c[1] && !c[2])) return false;
-    if (c[2] && c[3] === "" && ++i >= args.length) return false;
-  }
-  return true;
-}
+// The only commit the factory grant accepts, matched on the raw command bash will see, not on
+// parse()'s unquoted tokens: bash expands braces, parameters, $'...', globs and IFS splits into
+// options (`{--amend,}`, `$'-n'`), and check misses some spellings git accepts (`--am`, `--no-g`).
+// So: `git commit` (or the cm alias), then only -a, -q, -s and their long forms, --allow-empty, and
+// -m/-F with a value that is a single-quoted string or a plain word bash leaves alone.
+const COMMIT_VALUE = String.raw`(?:'[^']*'|[\w./:@+=,-]+)`;
+const COMMIT_OPT = String.raw`(?:-[aqs]+|--all|--quiet|--signoff|--allow-empty`
+  + String.raw`|(?:-[aqs]*[mF]|--message|--file)[ \t]+${COMMIT_VALUE}|--(?:message|file)=${COMMIT_VALUE})`;
+const PLAIN_COMMIT = new RegExp(String.raw`^[ \t]*git[ \t]+(?:commit|cm)(?:[ \t]+${COMMIT_OPT})*[ \t]*$`);
 
 // The names of the hits a factory profile leaves standing. Both exceptions fail closed: anything
 // that could make the command act somewhere else (a cd, an env or wrapper prefix, a git global
-// option, a nested command) keeps the hit.
-export function factoryFilter(profile, hits, stages, cwd, branchOf) {
+// option, a nested command, shell expansion) keeps the hit. Without the raw command, no commit is granted.
+export function factoryFilter(profile, hits, stages, cwd, branchOf, command) {
   const names = hits.map(([name]) => name);
   if (!profile) return names;
   let wt, here;
   try { wt = realpathSync(profile.worktree); here = realpathSync(cwd); } catch { return names; }
   // Strictly inside the worktree, and not in its .git, whatever the case (macOS file names ignore it).
   const inside = (p) => p.startsWith(`${wt}/`) && !/^\.git(\/|$)/i.test(p.slice(wt.length + 1));
-  const commitOk = () => {
-    if (stages.length !== 1) return false;
-    const [bin, sub, ...rest] = stages[0];
-    const expanded = GIT_ALIASES[sub] ?? [sub];
-    // Inside double quotes a $(...) stays in one token, so a nested command can hide in the message.
-    return base(bin) === "git" && expanded[0] === "commit" && !stages[0].some((a) => NESTED.test(a))
-      && plainCommitArgs([...expanded.slice(1), ...rest])
-      && (here === wt || inside(here)) && branchOf(here) === profile.branch;
-  };
+  const commitOk = () => PLAIN_COMMIT.test(String(command ?? ""))
+    && (here === wt || inside(here)) && branchOf(here) === profile.branch;
   // rm follows symlinks in a path's parents, and in the path itself when it ends in / or `.`, so the
   // check is repeated on disk. A `..` after a symlink leaves the directory it reads as, so it keeps
   // the hit, as does anything the shell expands or redirects, or a non-ASCII name the file system
@@ -1160,7 +1145,7 @@ export default function (pi: ExtensionAPI) {
     for (const hit of found) if (LIVE_ASK.has(hit[0]) || hit[0] === "narration") hits.push(hit);
     const shadow = found.map(([name]) => name).filter((n) => !LIVE_ASK.has(n) && n !== "narration");
     const print = fingerprint(ctx.cwd ?? "", command.replace(/\s+/g, " ").trim());
-    const standing = factoryFilter(profile, hits, stages, ctx.cwd ?? "", branchOf);
+    const standing = factoryFilter(profile, hits, stages, ctx.cwd ?? "", branchOf, command);
     const waived = hits.filter(([name]) => !standing.includes(name)).map(([name]) => (name === "git-commit" ? "factory-commit" : "factory-rm"));
     hits = hits.filter(([name]) => standing.includes(name));
     if (!hits.length) {

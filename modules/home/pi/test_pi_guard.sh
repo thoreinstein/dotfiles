@@ -1060,7 +1060,7 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
   const profile = { worktree: wt, branch: "ABC-1" };
   const stagesOf = (cmd) => cmd.split(/ && | ; /).map((s) => s.split(" "));
   const left = (cmd, { cwd = wt, branch = "ABC-1", p = profile } = {}) =>
-    factoryFilter(p, stagesOf(cmd).flatMap(check), stagesOf(cmd), cwd, () => branch);
+    factoryFilter(p, stagesOf(cmd).flatMap(check), stagesOf(cmd), cwd, () => branch, cmd);
   // The worktree is in a temp dir, where check already lets an absolute path through, so rm cases
   // start from an explicit rm hit.
   const rmLeft = (cmd, { cwd = wt, p = profile } = {}) => factoryFilter(p, [["rm", "rm"]], stagesOf(cmd), cwd, () => "ABC-1");
@@ -1088,16 +1088,19 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
   assert.deepEqual(left("cd /elsewhere && git commit -m x"), ["git-commit"]);
   assert.deepEqual(left("git push"), ["git-push"]);
   assert.deepEqual(left("git reset --hard"), ["git-reset"]);
-  // commit options are allowlisted: prefixes git accepts for amend, no-verify or no-gpg-sign, and
-  // anything else unknown, keep the hit
-  for (const cmd of ["git commit -am x", "git commit -m x -a", "git commit -mx", "git commit --message=x",
-    "git commit -F msg.txt", "git commit --allow-empty -m x", "git commit -s -q -m x", "git commit -m x -- a/b.txt"]) {
+  // the raw command must match a plain commit grammar: prefixes git accepts for amend, no-verify or
+  // no-gpg-sign, anything else unknown, and anything the shell could expand keep the hit
+  for (const cmd of ["git commit -am x", "git commit -m x -a", "git commit --message=x", "git commit -m 'fix: a b'",
+    "git commit -F msg.txt", "git commit --allow-empty -m x", "git commit -s -q -m x"]) {
     assert.deepEqual(left(cmd), [], cmd);
   }
   for (const cmd of ["git commit --am -m x", "git commit --amen -m x", "git commit --no-g -m x", "git commit --no-gp -m x",
-    "git commit -nmwip.", "git commit -anm x", "git commit --author=x -m y", "git commit -m", "git commit -e -m x"]) {
+    "git commit -nmwip.", "git commit -anm x", "git commit --author=x -m y", "git commit -m", "git commit -e -m x",
+    "git commit -mx", "git commit -m x -- a/b.txt", "git commit -m x {--amend,}", "git commit -m x *"]) {
     assert.deepEqual(left(cmd).includes("git-commit"), true, cmd);
   }
+  assert.deepEqual(factoryFilter(profile, [["git-commit", "git commit"]], stagesOf("git commit -m x"), wt, () => "ABC-1"), ["git-commit"],
+    "no raw command, no commit grant");
 
   // rm: every path strictly inside the worktree and outside its .git
   assert.deepEqual(rmLeft("rm -rf build"), []);
@@ -1174,6 +1177,11 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
     "git commit --am -m x", "git commit --amen -m x", "git commit --no-g -m x", "git commit --no-gp -m x",
     "git commit -nm'a b'", "git commit -nmwip.",
     'git commit -m "$(git -C /elsewhere commit --allow-empty -m y)"', 'git commit -m "`id`"', 'git commit -m "<(id)"',
+    // shell expansion that turns into an option: braces, parameters, ANSI-C quoting, IFS, globs
+    "git commit -m x {--amend,}", "git commit -m x {-n,}", "git commit -m x {--no-g,}", "git commit -m x ${HOME:+--amend}",
+    "git commit -m x $'--amend'", "git commit -m x $'-n'", "git commit -m x a${IFS}--amend", "git commit {-m,x,--amend}",
+    "git commit -m x [-]-amend", "git commit -m x *", 'git commit -m "$HOME"', "git commit -m a${IFS}b", 'git commit -m "a${IFS}b"',
+    "git commit -m x\\ --amend", "git commit -m x # --amend", "git commit -m 'x'--amend", "git commit -m ~",
     "rm -rf build/*/x", "rm -rf build/l*/", "rm -rf build/*/", "rm -rf build/g*/index",
   ]) assert.equal((await fresh().bash(cmd))?.block, true, cmd);
   for (const cmd of ["rm -rf build/*", "rm -rf 'build/l'"]) assert.equal(await fresh().bash(cmd), undefined, cmd);
@@ -1182,10 +1190,15 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
     const c = fresh();
     assert.equal(await c.bash("git commit -m 'fix: a b'"), undefined);
     assert.equal(await c.bash("git commit -am wip"), undefined);
+    assert.equal(await c.bash("git commit -a -s -m 'feat: a multi-word message, with $HOME and `id` kept literal'"), undefined);
     const crecs = guardLog().filter((e) => e.session_id === `factory-${n - 1}`);
-    assert.deepEqual(crecs.map((e) => [e.rules, e.answer, e.auto]), [[["factory-commit"], "allow", true], [["factory-commit"], "allow", true]]);
+    assert.deepEqual(crecs.map((e) => [e.rules, e.answer, e.auto]), Array(3).fill([["factory-commit"], "allow", true]));
     execFileSync("git", ["-C", wt, "checkout", "-q", "-b", "main"], { env: gitEnv });
-    assert.deepEqual(await fresh().bash("git commit -m x"), { block: true, reason: noUI }, "another branch");
+    try {
+      assert.deepEqual(await fresh().bash("git commit -m x"), { block: true, reason: noUI }, "another branch");
+    } finally {
+      execFileSync("git", ["-C", wt, "checkout", "-q", "ABC-1"], { env: gitEnv });
+    }
   } else {
     assert.deepEqual(await fresh().bash("git commit -m x"), { block: true, reason: noUI }, "no branch to read");
   }
