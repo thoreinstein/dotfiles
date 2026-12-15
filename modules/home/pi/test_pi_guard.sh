@@ -1039,10 +1039,24 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
 {
   const wt = fsm.realpathSync(fsm.mkdtempSync(join(osm.tmpdir(), "wt-")));
   const outside = fsm.realpathSync(fsm.mkdtempSync(join(osm.tmpdir(), "other-")));
-  for (const d of ["sub", "a", "build", ".git"]) fsm.mkdirSync(join(wt, d));
+  for (const d of ["sub", "a", "build"]) fsm.mkdirSync(join(wt, d));
+  // A real repo on branch ABC-1 when git is on PATH; the nix check sandbox has none.
+  const { execFileSync } = await import("node:child_process");
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  let haveGit = true;
+  try { execFileSync("git", ["--version"], { stdio: "ignore" }); } catch { haveGit = false; }
+  if (haveGit) {
+    execFileSync("git", ["init", "-q", "-b", "ABC-1", wt], { env: gitEnv });
+    execFileSync("git", ["-C", wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"], { env: gitEnv });
+  } else {
+    fsm.mkdirSync(join(wt, ".git"));
+    console.log("pi-guard factory profile: git not on PATH, skipping the handler-level commit grant");
+  }
   fsm.writeFileSync(join(wt, "a", "b.txt"), "x");
   fsm.symlinkSync("/", join(wt, "out"));
   fsm.symlinkSync(join(wt, ".git"), join(wt, "g"));
+  fsm.symlinkSync(outside, join(wt, "build", "l"));
+  fsm.symlinkSync(join(wt, ".git"), join(wt, "build", "g"));
   const profile = { worktree: wt, branch: "ABC-1" };
   const stagesOf = (cmd) => cmd.split(/ && | ; /).map((s) => s.split(" "));
   const left = (cmd, { cwd = wt, branch = "ABC-1", p = profile } = {}) =>
@@ -1067,13 +1081,23 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
   assert.deepEqual(left("GIT_DIR=/elsewhere/.git git commit -m x"), ["git-commit"]);
   assert.deepEqual(left("sudo git commit -m x"), ["git-commit"]);
   assert.deepEqual(left("git commit -m `id`"), ["git-commit"]);
-  assert.deepEqual(left("git commit --amend -m x"), ["git-amend"]);
-  assert.deepEqual(left("git commit -n -m x"), ["git-no-verify"]);
-  assert.deepEqual(left("git commit --no-gpg-sign -m x"), ["git-no-sign"]);
+  assert.deepEqual(left("git commit --amend -m x"), ["git-amend", "git-commit"]);
+  assert.deepEqual(left("git commit -n -m x"), ["git-no-verify", "git-commit"]);
+  assert.deepEqual(left("git commit --no-gpg-sign -m x"), ["git-no-sign", "git-commit"]);
   assert.deepEqual(left("git add . && git commit -m x"), ["git-commit"]);
   assert.deepEqual(left("cd /elsewhere && git commit -m x"), ["git-commit"]);
   assert.deepEqual(left("git push"), ["git-push"]);
   assert.deepEqual(left("git reset --hard"), ["git-reset"]);
+  // commit options are allowlisted: prefixes git accepts for amend, no-verify or no-gpg-sign, and
+  // anything else unknown, keep the hit
+  for (const cmd of ["git commit -am x", "git commit -m x -a", "git commit -mx", "git commit --message=x",
+    "git commit -F msg.txt", "git commit --allow-empty -m x", "git commit -s -q -m x", "git commit -m x -- a/b.txt"]) {
+    assert.deepEqual(left(cmd), [], cmd);
+  }
+  for (const cmd of ["git commit --am -m x", "git commit --amen -m x", "git commit --no-g -m x", "git commit --no-gp -m x",
+    "git commit -nmwip.", "git commit -anm x", "git commit --author=x -m y", "git commit -m", "git commit -e -m x"]) {
+    assert.deepEqual(left(cmd).includes("git-commit"), true, cmd);
+  }
 
   // rm: every path strictly inside the worktree and outside its .git
   assert.deepEqual(rmLeft("rm -rf build"), []);
@@ -1104,6 +1128,11 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
   assert.deepEqual(rmLeft("rm -rf out/etc"), ["rm"], "a symlink out of the worktree");
   assert.deepEqual(rmLeft("rm -rf out/"), ["rm"], "a trailing / follows the link");
   assert.deepEqual(rmLeft("rm -rf g/index"), ["rm"], "a symlink into .git");
+  // a glob only in the last component, with no trailing /: otherwise it can match a symlink and go through it
+  assert.deepEqual(rmLeft("rm -rf build/l"), [], "removes the link itself");
+  for (const cmd of ["rm -rf build/*/x", "rm -rf build/l*/", "rm -rf build/*/", "rm -rf build/g*/index", "rm -rf build/l*/*"]) {
+    assert.deepEqual(rmLeft(cmd), ["rm"], cmd);
+  }
   assert.deepEqual(rmLeft("rm -rf missing/x"), ["rm"]);
   assert.deepEqual(rmLeft("rm -rf $HOME"), ["rm"]);
   assert.deepEqual(rmLeft("rm -rf ~/x"), ["rm"]);
@@ -1137,8 +1166,29 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
     assert.equal(res?.block, true, cmd);
     assert.match(res.reason, want, cmd);
   }
-  // no git repo here, so the branch can't be read and the commit is not granted
-  assert.deepEqual(await f.bash("git commit -m x"), { block: true, reason: noUI });
+  // Through the real tokenizer, each in a fresh session so the loop rule stays out: quoted,
+  // clustered and nested forms of amend, hook and signing bypasses, and globs through symlinks.
+  let n = 0;
+  const fresh = () => withFactory(`factory-${n++}`);
+  for (const cmd of [
+    "git commit --am -m x", "git commit --amen -m x", "git commit --no-g -m x", "git commit --no-gp -m x",
+    "git commit -nm'a b'", "git commit -nmwip.",
+    'git commit -m "$(git -C /elsewhere commit --allow-empty -m y)"', 'git commit -m "`id`"', 'git commit -m "<(id)"',
+    "rm -rf build/*/x", "rm -rf build/l*/", "rm -rf build/*/", "rm -rf build/g*/index",
+  ]) assert.equal((await fresh().bash(cmd))?.block, true, cmd);
+  for (const cmd of ["rm -rf build/*", "rm -rf 'build/l'"]) assert.equal(await fresh().bash(cmd), undefined, cmd);
+  // the commit grant end to end needs a real repo to read the branch from
+  if (haveGit) {
+    const c = fresh();
+    assert.equal(await c.bash("git commit -m 'fix: a b'"), undefined);
+    assert.equal(await c.bash("git commit -am wip"), undefined);
+    const crecs = guardLog().filter((e) => e.session_id === `factory-${n - 1}`);
+    assert.deepEqual(crecs.map((e) => [e.rules, e.answer, e.auto]), [[["factory-commit"], "allow", true], [["factory-commit"], "allow", true]]);
+    execFileSync("git", ["-C", wt, "checkout", "-q", "-b", "main"], { env: gitEnv });
+    assert.deepEqual(await fresh().bash("git commit -m x"), { block: true, reason: noUI }, "another branch");
+  } else {
+    assert.deepEqual(await fresh().bash("git commit -m x"), { block: true, reason: noUI }, "no branch to read");
+  }
 
   // without WB_FACTORY nothing changes
   const plain = session("factory-off", { hasUI: false });

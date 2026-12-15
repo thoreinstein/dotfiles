@@ -265,6 +265,24 @@ function branchOf(dir) {
   } catch { return null; }
 }
 
+// The commit options the factory grant accepts. Everything else keeps the hit, since check misses
+// some spellings git accepts (`--am` for --amend, `--no-g` for --no-gpg-sign, `-nm'a b'`).
+const COMMIT_FLAGS = new Set(["-a", "--all", "-q", "--quiet", "-s", "--signoff", "--allow-empty"]);
+const COMMIT_VALUE = new Set(["-m", "--message", "-F", "--file"]);
+function plainCommitArgs(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") return true;
+    if (COMMIT_VALUE.has(a)) { if (++i >= args.length) return false; continue; }
+    if (!a.startsWith("-") || COMMIT_FLAGS.has(a) || /^--(message|file)=/.test(a)) continue;
+    // A short cluster such as -am x or -mx: flags from a, q, s, then m or F taking the rest or the next token.
+    const c = /^-([aqs]*)(?:([mF])([\s\S]*))?$/.exec(a);
+    if (!c || (!c[1] && !c[2])) return false;
+    if (c[2] && c[3] === "" && ++i >= args.length) return false;
+  }
+  return true;
+}
+
 // The names of the hits a factory profile leaves standing. Both exceptions fail closed: anything
 // that could make the command act somewhere else (a cd, an env or wrapper prefix, a git global
 // option, a nested command) keeps the hit.
@@ -277,8 +295,11 @@ export function factoryFilter(profile, hits, stages, cwd, branchOf) {
   const inside = (p) => p.startsWith(`${wt}/`) && !/^\.git(\/|$)/i.test(p.slice(wt.length + 1));
   const commitOk = () => {
     if (stages.length !== 1) return false;
-    const [bin, sub] = stages[0];
-    return base(bin) === "git" && (GIT_ALIASES[sub]?.[0] ?? sub) === "commit" && !stages[0].some((a) => a.includes("`"))
+    const [bin, sub, ...rest] = stages[0];
+    const expanded = GIT_ALIASES[sub] ?? [sub];
+    // Inside double quotes a $(...) stays in one token, so a nested command can hide in the message.
+    return base(bin) === "git" && expanded[0] === "commit" && !stages[0].some((a) => NESTED.test(a))
+      && plainCommitArgs([...expanded.slice(1), ...rest])
       && (here === wt || inside(here)) && branchOf(here) === profile.branch;
   };
   // rm follows symlinks in a path's parents, and in the path itself when it ends in / or `.`, so the
@@ -287,9 +308,12 @@ export function factoryFilter(profile, hits, stages, cwd, branchOf) {
   // may fold into another (.git).
   const pathOk = (a) => {
     if (/[$`{}\\~<>]|[^\x20-\x7e]/.test(a) || a.split("/").includes("..")) return false;
-    // A glob is judged by the directory it expands in.
+    // A glob is judged by the directory it expands in, so it may only be in the last component:
+    // `build/*/x` or `build/l*/` could match a symlink and go through it.
     const glob = a.search(/[*?[]/);
-    const p = resolve(here, glob < 0 ? a : a.slice(0, a.lastIndexOf("/", glob) + 1));
+    const cut = glob < 0 ? a.length : a.lastIndexOf("/", glob) + 1;
+    if (a.slice(cut).includes("/")) return false;
+    const p = resolve(here, a.slice(0, cut));
     if (!inside(p)) return false;
     const follows = glob >= 0 || /(^|\/)\.$|\/$/.test(a);
     try { return inside(follows ? realpathSync(p) : join(realpathSync(dirname(p)), basename(p))); } catch { return false; }
