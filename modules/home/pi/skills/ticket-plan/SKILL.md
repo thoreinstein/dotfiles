@@ -87,7 +87,7 @@ Sectioned prose, short paragraphs, no walls of text:
 ### 1. <short title>
 - [ ] done
 - **Change:** <files/modules and what changes, in short prose>
-- **Verify:** <exact check that exercises the changed behavior (not one whose mocks bypass it), e.g. a dry-run of the change shows only Y; or `manual — <what to look at>`>
+- **Verify:** `<one shell command, run from the worktree root, that exits 0 only when the step worked>` | manual — <what to look at>
 - **Risk:** none | <what's irreversible or shared (state moves, IAM, DNS, shared modules, CI)> — pre-check: <what to confirm first>
 
 ### 2. <short title>
@@ -97,7 +97,7 @@ Sectioned prose, short paragraphs, no walls of text:
 <Unresolved questions, access needed, decisions pending.>
 ```
 
-No code blocks with implementations — a plan describes, it does not implement. A step's Verify must be runnable when that step is done and exercise the changed behavior; passing mocked tests doesn't close the gap. Anything provable only after PR CI, merge or apply belongs in Done when as an explicitly deferred check, never in a step's Verify.
+No code blocks with implementations — a plan describes, it does not implement. A step's Verify must be runnable when that step is done and exercise the changed behavior; passing mocked tests doesn't close the gap. The Verify value is exactly one backticked command and nothing else (no prose before or after, no second command in backticks), or starts with `manual`; wb runs the command and fails the step on a non-zero exit, so prefer a command over manual whenever one can prove the step. Anything provable only after PR CI, merge or apply belongs in Done when as an explicitly deferred check, never in a step's Verify.
 
 Done when lists outcomes, not tasks ("dev env has the bucket with CMEK; plan is clean", not "add the bucket"). Take them from the ticket's acceptance criteria; if it has none, ask me for them in step 3. Every Done-when item must be delivered by at least one step.
 

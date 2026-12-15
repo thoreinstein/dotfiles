@@ -66,7 +66,8 @@ current version and check the claim. Look for:
 - **Vague steps.** A **Change** that doesn't say which file or what change,
   or a **Verify** missing, too loose to prove the step worked, exercising
   the change only through a mock that bypasses it, or not runnable when
-  the step is done. Checks provable only after PR CI, merge or apply belong
+  the step is done, or not in the form wb accepts: exactly one backticked
+  command and nothing else, or a value starting with `manual`. Checks provable only after PR CI, merge or apply belong
   in Done when as explicitly deferred checks, never in a step's Verify.
 - **Missing risks.** Irreversible or shared changes (state moves, IAM,
   DNS, shared modules, CI) marked `none`, or with no pre-check.
