@@ -1025,6 +1025,140 @@ for (const [command, want] of [
 }
 console.log("pi-guard session grants: ok");
 
+// ---- Factory profile: a headless wb factory run may commit on its branch and delete inside its worktree ----
+const { factoryProfile, factoryFilter, FACTORY_LOOP_LIMIT } = await import(pathToFileURL(resolve(process.argv[2])).href);
+assert.equal(FACTORY_LOOP_LIMIT, 10);
+assert.equal(factoryProfile({}), null);
+assert.equal(factoryProfile({ WB_FACTORY: "1" }), null);
+assert.equal(factoryProfile({ WB_FACTORY: "1", WB_BRANCH: "ABC-1" }), null);
+assert.equal(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w" }), null);
+assert.equal(factoryProfile({ WB_FACTORY: "0", WB_WORKTREE: "/w", WB_BRANCH: "ABC-1" }), null);
+assert.equal(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "rel/w", WB_BRANCH: "ABC-1" }), null);
+assert.equal(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/", WB_BRANCH: "ABC-1" }), null);
+assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH: "ABC-1" }), { worktree: "/w", branch: "ABC-1" });
+{
+  const wt = fsm.realpathSync(fsm.mkdtempSync(join(osm.tmpdir(), "wt-")));
+  const outside = fsm.realpathSync(fsm.mkdtempSync(join(osm.tmpdir(), "other-")));
+  for (const d of ["sub", "a", "build", ".git"]) fsm.mkdirSync(join(wt, d));
+  fsm.writeFileSync(join(wt, "a", "b.txt"), "x");
+  fsm.symlinkSync("/", join(wt, "out"));
+  fsm.symlinkSync(join(wt, ".git"), join(wt, "g"));
+  const profile = { worktree: wt, branch: "ABC-1" };
+  const stagesOf = (cmd) => cmd.split(/ && | ; /).map((s) => s.split(" "));
+  const left = (cmd, { cwd = wt, branch = "ABC-1", p = profile } = {}) =>
+    factoryFilter(p, stagesOf(cmd).flatMap(check), stagesOf(cmd), cwd, () => branch);
+  // The worktree is in a temp dir, where check already lets an absolute path through, so rm cases
+  // start from an explicit rm hit.
+  const rmLeft = (cmd, { cwd = wt, p = profile } = {}) => factoryFilter(p, [["rm", "rm"]], stagesOf(cmd), cwd, () => "ABC-1");
+
+  // commit grant: one plain `git commit` in the worktree, on the ticket branch
+  assert.deepEqual(left("git commit -m x", { cwd: join(wt, "sub") }), []);
+  assert.deepEqual(left("git commit -m x"), []);
+  assert.deepEqual(left("git cm -m x"), []);
+  assert.deepEqual(left("git commit -m x", { p: null }), ["git-commit"]);
+  assert.deepEqual(left("git commit -m x", { branch: "main" }), ["git-commit"]);
+  assert.deepEqual(left("git commit -m x", { branch: null }), ["git-commit"]);
+  assert.deepEqual(left("git commit -m x", { cwd: outside }), ["git-commit"]);
+  assert.deepEqual(left("git commit -m x", { cwd: join(wt, ".git") }), ["git-commit"]);
+  assert.deepEqual(left("git -C /elsewhere commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("git --git-dir=/elsewhere/.git commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("git --work-tree /elsewhere commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("git -c core.worktree=/elsewhere commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("GIT_DIR=/elsewhere/.git git commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("sudo git commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("git commit -m `id`"), ["git-commit"]);
+  assert.deepEqual(left("git commit --amend -m x"), ["git-amend"]);
+  assert.deepEqual(left("git commit -n -m x"), ["git-no-verify"]);
+  assert.deepEqual(left("git commit --no-gpg-sign -m x"), ["git-no-sign"]);
+  assert.deepEqual(left("git add . && git commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("cd /elsewhere && git commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("git push"), ["git-push"]);
+  assert.deepEqual(left("git reset --hard"), ["git-reset"]);
+
+  // rm: every path strictly inside the worktree and outside its .git
+  assert.deepEqual(rmLeft("rm -rf build"), []);
+  assert.deepEqual(rmLeft("rm -rf ./build"), []);
+  assert.deepEqual(rmLeft("rm -rf build/"), []);
+  assert.deepEqual(rmLeft("rm -rf build/*"), []);
+  assert.deepEqual(rmLeft(`rm ${wt}/a/b.txt`), []);
+  assert.deepEqual(rmLeft(`rm ${wt}/a/b.txt`, { cwd: outside }), []);
+  assert.deepEqual(rmLeft("rm -f a/b.txt && rmdir sub"), []);
+  assert.deepEqual(rmLeft("rm -rf *", { cwd: join(wt, "sub") }), []);
+  assert.deepEqual(rmLeft("rm -rf build", { p: null }), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf ../other"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf sub/../a"), ["rm"]);
+  assert.deepEqual(rmLeft(`rm -rf ${wt}`), ["rm"]);
+  assert.deepEqual(rmLeft(`rm -rf ${wt}/`), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf ."), ["rm"]);
+  assert.deepEqual(rmLeft(`rm ${wt}/.git/index`), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf .git"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf .GIT"), ["rm"], "macOS file names ignore case");
+  assert.deepEqual(rmLeft("rm -rf .Git/index"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf .g‌it"), ["rm"], "non-ASCII names may fold to .git");
+  assert.deepEqual(rmLeft("rm -rf /"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf *"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf .g*"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf */x"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf"), ["rm"]);
+  assert.deepEqual(rmLeft(`rm -rf build ${outside}`), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf out/etc"), ["rm"], "a symlink out of the worktree");
+  assert.deepEqual(rmLeft("rm -rf out/"), ["rm"], "a trailing / follows the link");
+  assert.deepEqual(rmLeft("rm -rf g/index"), ["rm"], "a symlink into .git");
+  assert.deepEqual(rmLeft("rm -rf missing/x"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf $HOME"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf ~/x"), ["rm"]);
+  assert.deepEqual(rmLeft("rm -rf {a,/x}"), ["rm"]);
+  assert.deepEqual(rmLeft("rm a/b.txt >/etc/hosts"), ["rm"]);
+  assert.deepEqual(rmLeft("cd / && rm -rf build"), ["rm"]);
+  assert.deepEqual(rmLeft("sudo rm -rf build"), ["rm"]);
+  assert.deepEqual(rmLeft("env -C / rm -rf build"), ["rm"]);
+
+  // the handler: profile read once at load, from the environment wb sets on pi
+  const withFactory = (id) => {
+    Object.assign(process.env, { WB_FACTORY: "1", WB_WORKTREE: wt, WB_BRANCH: "ABC-1" });
+    try { const s = session(id, { hasUI: false }); s.ctx.cwd = wt; return s; }
+    finally { for (const k of ["WB_FACTORY", "WB_WORKTREE", "WB_BRANCH"]) delete process.env[k]; }
+  };
+  const f = withFactory("factory");
+  assert.equal(await f.bash("rm -rf build"), undefined);
+  assert.equal(await f.bash("rm -f a/b.txt"), undefined);
+  const recs = guardLog().filter((e) => e.session_id === "factory");
+  assert.deepEqual(recs.map((e) => [e.rules, e.answer, e.auto]), [[["factory-rm"], "allow", true], [["factory-rm"], "allow", true]]);
+  const noUI = "Denied by pi-guard: this command needs confirmation and no UI is available.";
+  for (const [cmd, want] of [
+    ["git commit --amend -m x", /never amend/],
+    ["git commit -n -m x", /skipping hooks/],
+    ["git commit --no-gpg-sign -m x", /commit signing/],
+    ["git add . && git commit -m x", /one git command per call/],
+    ["git push", /no UI is available/],
+    ["rm -rf ../other", /no UI is available/],
+  ]) {
+    const res = await f.bash(cmd);
+    assert.equal(res?.block, true, cmd);
+    assert.match(res.reason, want, cmd);
+  }
+  // no git repo here, so the branch can't be read and the commit is not granted
+  assert.deepEqual(await f.bash("git commit -m x"), { block: true, reason: noUI });
+
+  // without WB_FACTORY nothing changes
+  const plain = session("factory-off", { hasUI: false });
+  plain.ctx.cwd = wt;
+  assert.deepEqual(await plain.bash("git commit -m x"), { block: true, reason: noUI });
+  assert.deepEqual(await plain.bash("rm -rf build"), { block: true, reason: noUI });
+
+  // loop: with a profile the 11th repeat asks, without one the 4th
+  const loop = withFactory("factory-loop");
+  for (let i = 1; i <= 10; i++) assert.equal(await loop.bash("git status"), undefined, `repeat ${i}`);
+  assert.deepEqual(await loop.bash("git status"), { block: true, reason: noUI });
+  const plainLoop = session("plain-loop", { hasUI: false });
+  for (let i = 1; i <= 3; i++) assert.equal(await plainLoop.bash("git status"), undefined, `repeat ${i}`);
+  assert.deepEqual(await plainLoop.bash("git status"), { block: true, reason: noUI });
+
+  fsm.rmSync(wt, { recursive: true });
+  fsm.rmSync(outside, { recursive: true });
+}
+console.log("pi-guard factory profile: ok");
+
 assert.ok(guardLog().every((e) => e.schema_version === 2), "every logging path writes schema_version");
 assert.ok(guardLog().every((e) => e.context && Array.isArray(e.context.turn_tool_calls)), "every logging path writes context");
 EOF

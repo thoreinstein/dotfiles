@@ -1,12 +1,14 @@
 // @ts-nocheck -- Pi provides this API only when loading extensions.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const LOG = join(homedir(), ".pi", "agent", "guard-log.jsonl");
 const LOOP_LIMIT = 3;
+export const FACTORY_LOOP_LIMIT = 10;
 
 // Git subcommands that need a yes: commit, push, rebase, reset, plus everything else that
 // rewrites history or discards work.
@@ -243,6 +245,63 @@ export function check(tokens) {
     else if (bin === "gh" && ghWrite(args)) hits.push(["gh-write", "gh command that writes to GitHub"]);
   }
   return hits;
+}
+
+// ---- Factory profile ----
+// `wb factory` runs pi headless, where anything that would ask is denied. wb sets WB_FACTORY=1,
+// WB_WORKTREE and WB_BRANCH on pi; with all three the run may commit on its branch in its worktree,
+// delete files inside that worktree and repeat a command family up to FACTORY_LOOP_LIMIT times.
+// Every other rule stands.
+export function factoryProfile(env) {
+  const { WB_FACTORY, WB_WORKTREE, WB_BRANCH } = env ?? {};
+  if (WB_FACTORY !== "1" || !WB_BRANCH || !WB_WORKTREE?.startsWith("/") || resolve(WB_WORKTREE) === "/") return null;
+  return { worktree: WB_WORKTREE, branch: WB_BRANCH };
+}
+
+// The branch checked out in dir, or null when git can't say.
+function branchOf(dir) {
+  try {
+    return execFileSync("git", ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch { return null; }
+}
+
+// The names of the hits a factory profile leaves standing. Both exceptions fail closed: anything
+// that could make the command act somewhere else (a cd, an env or wrapper prefix, a git global
+// option, a nested command) keeps the hit.
+export function factoryFilter(profile, hits, stages, cwd, branchOf) {
+  const names = hits.map(([name]) => name);
+  if (!profile) return names;
+  let wt, here;
+  try { wt = realpathSync(profile.worktree); here = realpathSync(cwd); } catch { return names; }
+  // Strictly inside the worktree, and not in its .git, whatever the case (macOS file names ignore it).
+  const inside = (p) => p.startsWith(`${wt}/`) && !/^\.git(\/|$)/i.test(p.slice(wt.length + 1));
+  const commitOk = () => {
+    if (stages.length !== 1) return false;
+    const [bin, sub] = stages[0];
+    return base(bin) === "git" && (GIT_ALIASES[sub]?.[0] ?? sub) === "commit" && !stages[0].some((a) => a.includes("`"))
+      && (here === wt || inside(here)) && branchOf(here) === profile.branch;
+  };
+  // rm follows symlinks in a path's parents, and in the path itself when it ends in / or `.`, so the
+  // check is repeated on disk. A `..` after a symlink leaves the directory it reads as, so it keeps
+  // the hit, as does anything the shell expands or redirects, or a non-ASCII name the file system
+  // may fold into another (.git).
+  const pathOk = (a) => {
+    if (/[$`{}\\~<>]|[^\x20-\x7e]/.test(a) || a.split("/").includes("..")) return false;
+    // A glob is judged by the directory it expands in.
+    const glob = a.search(/[*?[]/);
+    const p = resolve(here, glob < 0 ? a : a.slice(0, a.lastIndexOf("/", glob) + 1));
+    if (!inside(p)) return false;
+    const follows = glob >= 0 || /(^|\/)\.$|\/$/.test(a);
+    try { return inside(follows ? realpathSync(p) : join(realpathSync(dirname(p)), basename(p))); } catch { return false; }
+  };
+  const rmOk = () => stages.every((s) => {
+    if (base(s[0]) !== "rm" && base(s[0]) !== "rmdir") return false;
+    const end = s.indexOf("--");
+    const flagged = (end < 0 ? s.slice(1) : s.slice(1, end)).filter((a) => !a.startsWith("-"));
+    const paths = end < 0 ? flagged : [...flagged, ...s.slice(end + 1)];
+    return paths.length > 0 && paths.every(pathOk);
+  });
+  return names.filter((n) => !(n === "git-commit" && commitOk()) && !((n === "rm" || n === "rmdir") && rmOk()));
 }
 
 // A gh command that changes something on GitHub: a GH_ASK subcommand, or a `gh api` call with a
@@ -894,6 +953,8 @@ export function indexedRepo(dir) {
 }
 
 export default function (pi: ExtensionAPI) {
+  const profile = factoryProfile(process.env);
+  const loopLimit = profile ? FACTORY_LOOP_LIMIT : LOOP_LIMIT;
   // Per-session run of identical command families; edits and writes count as progress.
   const runs = new Map();
   // Logging-only call history: ten recent calls per session, plus calls since the latest user message.
@@ -1039,7 +1100,7 @@ export default function (pi: ExtensionAPI) {
     const command = String(event.input.command ?? "");
     const parsed = parse(command);
     const stages = parsed.flat();
-    const hits = stages.flatMap(check);
+    let hits = stages.flatMap(check);
     const requests = mcpBypass(command);
     if (requests.length) hits.push(["mcp-bypass", "direct call to an API that has an MCP server"]);
     // A heredoc it can't read for sure may hide commands, so ask, and run the raw rules too.
@@ -1055,10 +1116,10 @@ export default function (pi: ExtensionAPI) {
     if (first) {
       if (first === run.key) run.count++;
       else { run.key = first; run.count = 1; run.cmds = []; }
-      run.cmds = [...run.cmds, command.replace(/\s+/g, " ").trim().slice(0, 200)].slice(-(LOOP_LIMIT + 1));
+      run.cmds = [...run.cmds, command.replace(/\s+/g, " ").trim().slice(0, 200)].slice(-(loopLimit + 1));
       runs.set(sid, run);
     }
-    const looping = first && run.count > LOOP_LIMIT;
+    const looping = first && run.count > loopLimit;
     if (looping) {
       hits.push(["loop", `"${first}" ran ${run.count - 1} times in a row since your last message:\n`
         + run.cmds.slice(0, -1).map((c) => `  ${c}`).join("\n")]);
@@ -1075,7 +1136,22 @@ export default function (pi: ExtensionAPI) {
     for (const hit of found) if (LIVE_ASK.has(hit[0]) || hit[0] === "narration") hits.push(hit);
     const shadow = found.map(([name]) => name).filter((n) => !LIVE_ASK.has(n) && n !== "narration");
     const print = fingerprint(ctx.cwd ?? "", command.replace(/\s+/g, " ").trim());
+    const standing = factoryFilter(profile, hits, stages, ctx.cwd ?? "", branchOf);
+    const waived = hits.filter(([name]) => !standing.includes(name)).map(([name]) => (name === "git-commit" ? "factory-commit" : "factory-rm"));
+    hits = hits.filter(([name]) => standing.includes(name));
     if (!hits.length) {
+      if (waived.length) {
+        try {
+          appendLog({
+            session_id: sid, tool: event.toolName, args: event.input, rules: [...new Set(waived)],
+            ...(shadow.length && { shadow_rules: shadow }), fingerprint: print,
+            context, last_user_message: lastUserMessage(ctx), answer: "allow", auto: true,
+          });
+        } catch (err) {
+          return { block: true, reason: `pi-guard could not write ${LOG}: ${err}` };
+        }
+        return;
+      }
       if (shadow.length) {
         try {
           appendLog({
