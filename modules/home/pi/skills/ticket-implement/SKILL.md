@@ -17,7 +17,7 @@ Carry out the plan `ticket-plan` wrote. The plan is the scope: do what it says, 
 
 ## 2. Preflight
 
-- `git status -sb`. If the branch is wrong for the ticket, or there are uncommitted changes you didn't make, tell me and stop.
+- `git status -sb`. If the branch is wrong for the ticket, or there are uncommitted changes you didn't make, tell me and stop. Uncommitted changes from a plan step (ticked or not) are a mismatch (section 4): each step should already be its own commit.
 - Look in the ticket note's Log for the latest `plan-review:` line. If there is none, or it says `Not ready`, say so and suggest running `plan-review` in a separate session first. Go ahead only if I tell you to.
 - If `## Steps` isn't `### N.` subsections with `- [ ] done`, **Change**, **Verify** and **Risk** lines (an older prose plan), stop and suggest `plan-review` to convert it first.
 - Once work is under way, a step that no longer matches the code is a mismatch (section 4), not a reason to go back to `plan-review`.
@@ -49,8 +49,8 @@ For each `### N.` under `## Steps`, in order:
    scope. A failed check stays failed until it passes or I accept another
    path (the agent rules' Commits section: no bypassing hooks).
 
-5. Show `git diff --stat` and a short summary, then wait for my confirmation.
-6. On my yes, tick the step's box (`- [x] done`) in the plan note with `obsidian_replace_section`. Only then move to the next step.
+5. Show `git diff --stat`, a short summary, and the commit message(s) you propose (section 5), then wait for my confirmation.
+6. On my yes, commit the step as proposed, then tick its box (`- [x] done`) in the plan note with `obsidian_replace_section`. Only then move to the next step.
 
 ## 4. When the plan and the code disagree
 
@@ -64,7 +64,12 @@ Anything useful you notice outside the plan goes on a follow-ups list for the en
 
 ## 5. Commits
 
-Only when I say to, following the Commits section of the agent's rules (AGENTS.md / CLAUDE.md). A natural split is one commit per plan step, but decide from the diff.
+Commit as you go: every step ends in its own commit, made at the step-6 yes. That yes is my approval for the commits you proposed in step 5, and nothing more. Follow the Commits section of the agent's rules (AGENTS.md / CLAUDE.md) for message format and checks.
+
+- One commit per step by default. Split a step into more than one commit only when it holds more than one logical change; never fold two steps into one commit.
+- Stage only the step's files, by path. No `git add -A` or `.`.
+- A fix to an earlier step's work goes in a new commit, never an amend.
+- If the commit fails (hook, signing), the step isn't done: report it per step 4's failed-check rule.
 
 ## 6. Finish
 
@@ -81,7 +86,7 @@ When implementation is complete with only deferred checks remaining, every Done-
 ## Never
 
 - No work outside the plan's steps. No refactors, renames or tidying around the change.
-- No git state changes (commit, push, branch, stash) without my approval in this conversation.
+- No git state changes beyond the step commits I approve at step 6. No push, branch, stash, rebase or amend without my approval in this conversation.
 - No shell or file-write access to the vault; obsidian-mcp only.
 - No curl against a tracker; the Jira MCP for Jira, the GitHub MCP or `gh` for GitHub.
 - No Python. Bash + jq for any local scripting.
