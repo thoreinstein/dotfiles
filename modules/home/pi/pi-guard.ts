@@ -1104,7 +1104,8 @@ export default function (pi: ExtensionAPI) {
       }
       return;
     }
-    if (event.toolName !== "bash") return;
+    // pi-background-tasks' bg_run spawns its command itself, so it gets the same rules as bash.
+    if (event.toolName !== "bash" && event.toolName !== "bg_run") return;
 
     const command = String(event.input.command ?? "");
     const parsed = parse(command);

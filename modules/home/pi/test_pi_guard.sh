@@ -298,6 +298,20 @@ for (const cmd of [
   "cat > f <<EOF\nsay \"hi\nEOF\nrm -rf x",
   "cat <<-EOF > f\n\tit's\n\tEOF\nrm -rf x",
 ]) assert.equal(await verdict(cmd), "ask", cmd);
+
+// pi-background-tasks' bg_run runs a shell command outside the bash tool: same rules apply
+const bgVerdict = async (command) => {
+  asked = 0;
+  wrapSession++;
+  const res = await handler({ toolName: "bg_run", toolCallId: "t4", input: { command } }, askCtx);
+  if (!res?.block) return asked ? "ask" : "allow";
+  return /skipping hooks/.test(res.reason) ? "deny:hooks" : "deny:other";
+};
+assert.equal(await bgVerdict("git push --force"), "ask");
+assert.equal(await bgVerdict("rm -rf x"), "ask");
+assert.equal(await bgVerdict("git commit --no-verify -m x"), "deny:hooks");
+assert.equal(await bgVerdict("npm test"), "allow");
+console.log("pi-guard bg_run: ok");
 // a push or gh write sharing a call with another command is denied, so it is only ever asked alone
 for (const cmd of [
   "git add -A && git commit -m x && git push",
