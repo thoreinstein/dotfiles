@@ -88,6 +88,9 @@ in
       # True color support
       set -ag terminal-overrides ",xterm-256color:RGB"
 
+      # Pass OSC 8 hyperlinks (wb's clickable obsidian:// plan links) through to Ghostty
+      set -as terminal-features ",xterm-ghostty:hyperlinks"
+
       # Let Claude Code and pi notification/progress escape sequences reach Ghostty/iTerm/etc.
       # "all" rather than "on": "on" drops them from panes that aren't visible, which is
       # exactly when a "done" notification matters.
