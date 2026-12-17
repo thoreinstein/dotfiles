@@ -13,8 +13,9 @@ let
       (pi.mkLocalModel {
         id = "Qwen4-35B-A3B-oQ4e-mtp";
         name = "Qwen4 A3B oQ4e (oMLX)";
-        # oMLX serves 1048576; capped to bound KV-cache memory.
-        contextWindow = 131072;
+        # oMLX serves 1048576; capped to bound KV-cache memory. Only 10 of 40 layers keep
+        # a KV cache (~20 KiB/token), so 256K is ~5 GiB next to ~33 GB of weights on 64 GB.
+        contextWindow = 262144;
         maxTokens = 32768;
       })
     ];
