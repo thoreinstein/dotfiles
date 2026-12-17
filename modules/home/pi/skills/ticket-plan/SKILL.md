@@ -93,11 +93,16 @@ Sectioned prose, short paragraphs, no walls of text:
 ### 2. <short title>
 ...
 
+## Check
+`<the repo's own lint and test command for the whole branch, as its CI or pre-commit runs it, from the worktree root>`
+
 ## Open items
 <Unresolved questions, access needed, decisions pending.>
 ```
 
 No code blocks with implementations — a plan describes, it does not implement. A step's Verify must be runnable when that step is done and exercise the changed behavior; passing mocked tests doesn't close the gap. The Verify value is exactly one backticked command and nothing else (no prose before or after, no second command in backticks), or starts with `manual`; wb runs the command and fails the step on a non-zero exit, so prefer a command over manual whenever one can prove the step. Scope the command to what the plan changes (lint the changed files, not the whole repo): a failure left over from main in an untouched file fails the step and stops the run, and the run cannot fix it. Anything provable only after PR CI, merge or apply belongs in Done when as an explicitly deferred check, never in a step's Verify.
+
+Check is exactly one backticked command: the repo's own whole-branch check, found in the repo (mise tasks, Makefile, package.json scripts, pre-commit config, CI workflow), not invented. wb runs it once every step is done and refuses to approve a plan without one.
 
 Done when lists outcomes, not tasks ("dev env has the bucket with CMEK; plan is clean", not "add the bucket"). Take them from the ticket's acceptance criteria; if it has none, ask me for them in step 3. Every Done-when item must be delivered by at least one step.
 

@@ -71,6 +71,9 @@ current version and check the claim. Look for:
   that checks the whole repo instead of the changed files (repo-wide lint)
   fails on anything already broken on main; flag it. Checks provable only after PR CI, merge or apply belong
   in Done when as explicitly deferred checks, never in a step's Verify.
+- **Check.** The `## Check` section is missing, is not exactly one
+  backticked command, or names a command the repo doesn't have (look in
+  its mise tasks, Makefile, package.json, pre-commit config or CI).
 - **Missing risks.** Irreversible or shared changes (state moves, IAM,
   DNS, shared modules, CI) marked `none`, or with no pre-check.
 - **Order.** Steps that depend on a later step, or could be done earlier.
