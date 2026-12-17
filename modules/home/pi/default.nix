@@ -63,6 +63,7 @@ in
         "npm:@narumitw/pi-starship"
         "npm:@nicknisi/pi-handoff"
         "npm:gentle-engram"
+        "npm:pi-background-tasks"
         "npm:pi-ci-status"
         "npm:pi-rewind"
         "npm:pi-rtk-optimizer"
@@ -74,25 +75,33 @@ in
       "$schema" = "https://pi.dev/schemas/models.schema.json";
     };
   };
+  home = {
+    # pi-background-tasks: background shell jobs only. pi-guard checks bg_run, but not the
+    # delegate, fusion and attested child agents, and attribution changes Anthropic OAuth requests.
+    sessionVariables = {
+      PI_BG_FEATURES = "process";
+      PI_BG_DISABLE_UPDATE_CHECK = "1";
+    };
 
-  home.file = lib.genAttrs' skills
-    (name: lib.nameValuePair ".pi/agent/skills/${name}/SKILL.md" { source = ./skills/${name}/SKILL.md; })
-  // {
-    ".pi/agent/bash_aliases".text = lib.concatStrings (
-      lib.mapAttrsToList (n: v: "alias ${n}=${lib.escapeShellArg v}\n") agentAliases
-    );
-    ".pi/agent/APPEND_SYSTEM.md".source = ./APPEND_SYSTEM.md;
-    ".pi/agent/extensions/agent-resume.ts".source = ./agent-resume.ts;
-    ".pi/agent/extensions/pi-claims.ts".source = ./pi-claims.ts;
-    ".pi/agent/extensions/pi-doctor.ts".source = ./pi-doctor.ts;
-    ".pi/agent/extensions/pi-guard.ts".source = ./pi-guard.ts;
-    ".pi/agent/extensions/pi-notify.ts".source = ./pi-notify.ts;
-    ".pi/agent/extensions/recall.ts".source = ./recall.ts;
+    file = lib.genAttrs' skills
+      (name: lib.nameValuePair ".pi/agent/skills/${name}/SKILL.md" { source = ./skills/${name}/SKILL.md; })
+    // {
+      ".pi/agent/bash_aliases".text = lib.concatStrings (
+        lib.mapAttrsToList (n: v: "alias ${n}=${lib.escapeShellArg v}\n") agentAliases
+      );
+      ".pi/agent/APPEND_SYSTEM.md".source = ./APPEND_SYSTEM.md;
+      ".pi/agent/extensions/agent-resume.ts".source = ./agent-resume.ts;
+      ".pi/agent/extensions/pi-claims.ts".source = ./pi-claims.ts;
+      ".pi/agent/extensions/pi-doctor.ts".source = ./pi-doctor.ts;
+      ".pi/agent/extensions/pi-guard.ts".source = ./pi-guard.ts;
+      ".pi/agent/extensions/pi-notify.ts".source = ./pi-notify.ts;
+      ".pi/agent/extensions/recall.ts".source = ./recall.ts;
+    };
+
+    # pi-starship refuses a symlinked settings file, so copy it in as a regular file.
+    activation.piStarshipConfig = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+      run rm -f "$HOME/.pi/agent/pi-starship.toml"
+      run install -m 644 ${./starship.toml} "$HOME/.pi/agent/pi-starship.toml"
+    '';
   };
-
-  # pi-starship refuses a symlinked settings file, so copy it in as a regular file.
-  home.activation.piStarshipConfig = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-    run rm -f "$HOME/.pi/agent/pi-starship.toml"
-    run install -m 644 ${./starship.toml} "$HOME/.pi/agent/pi-starship.toml"
-  '';
 }

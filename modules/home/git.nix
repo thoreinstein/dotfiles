@@ -27,6 +27,7 @@
       "*.sublime-workspace"
       ".vim/"
       ".pi-lens"
+      ".pi/tasks/"
 
       # CodeGraph side files (.codegraph/ itself is listed below)
       ".codegraph-wsl/"
