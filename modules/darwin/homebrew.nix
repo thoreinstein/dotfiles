@@ -20,6 +20,7 @@ _: {
     # ──────────────────────────────────────────────
     casks = [
       "claude"
+      "claude-duet"
       "docker-desktop"
       "finicky"
       "ghostty"
