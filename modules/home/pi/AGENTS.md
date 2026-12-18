@@ -58,9 +58,15 @@ folder automatically; never edit that folder. Layout and note templates are in
 
 ## No
 
-- Don't run any git command that changes state (commit, push, pull, rebase, merge, reset,
-  switch/checkout, branch, worktree, tag, stash) until I approve it, in any repo. Read-only git
-  is fine. A question or status check isn't approval.
+- Never change git history: no rebase, merge, cherry-pick, reset, revert, pull, force push,
+  filter-branch/filter-repo, update-ref or replace, in any repo, even when I ask. pi-guard denies
+  them. Tell me the exact command and I'll run it.
+- Don't run any other git command that changes state (push, switch/checkout, branch, worktree,
+  tag, stash) until I approve it, in any repo. Commits and read-only git are fine. A question or
+  status check isn't approval.
+- Never use heredocs (`<<EOF`) in bash; pi-guard denies them. Write files with the write tool,
+  write a script to a file and run it, and pass a commit message or PR body as a file
+  (`git commit -F <file>`, `gh ... --body-file <file>`).
 - One git command per bash call. Never chain git with `&&`, `;`, `||` or `|`, or wrap it in
   `$(...)` inside another command. pi-guard denies a chained git command that changes state.
 - Don't create, delete or switch branches or worktrees. I handle those. If the current one is

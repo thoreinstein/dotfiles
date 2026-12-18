@@ -1,5 +1,4 @@
 // @ts-nocheck -- Pi provides this API only when loading extensions.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -10,14 +9,26 @@ const LOG = join(homedir(), ".pi", "agent", "guard-log.jsonl");
 const LOOP_LIMIT = 10;
 export const FACTORY_LOOP_LIMIT = 10;
 
-// Git subcommands that need a yes: commit, push, rebase, reset, plus everything else that
-// rewrites history or discards work.
+// Git subcommands that need a yes: push, plus those that discard work. Commits run freely: local
+// commits are throwaway.
 const GIT_ASK = new Set([
-  "commit", "push", "rebase", "reset", "filter-branch", "filter-repo", "update-ref", "replace",
-  "cherry-pick", "revert", "merge", "restore", "clean",
+  "push", "restore", "clean",
   // `git checkout <file>` discards edits and can't be told apart from a branch switch here.
   "checkout",
 ]);
+// Git subcommands that change history. Models never run them, nor a force push: the user does.
+// `git pull` rebases (pull.rebase in git.nix).
+const GIT_HISTORY = new Set([
+  "rebase", "merge", "cherry-pick", "reset", "revert", "pull", "filter-branch", "filter-repo",
+  "update-ref", "replace",
+]);
+const GIT_HISTORY_DENY = "Denied by pi-guard: models never change git history (rebase, merge, cherry-pick, reset, "
+  + "revert, pull, force push, filter-branch/filter-repo, update-ref, replace). Stop and tell the user the exact "
+  + "command so they can run it themselves.";
+// Heredocs are denied outright: every use has a plainer form, and a body hides what the call does.
+const HEREDOC_DENY = "Denied by pi-guard: heredocs (<<EOF) are never allowed. To write a file, use the write tool. "
+  + "To run a script, write it to a file with the write tool, then run that file. For a commit message or PR body, "
+  + "write it to a file and pass `git commit -F <file>` or `gh ... --body-file <file>`. Here-strings (<<<) are fine.";
 // Global git options that take their value as the next token.
 const GIT_OPT_ARG = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
 // The git.nix aliases, expanded so `git cm x -n` is seen as the commit it is.
@@ -30,6 +41,17 @@ const GIT_ALIASES = {
 const HOOK_SKIP_ENV = /^(SKIP|HUSKY|LEFTHOOK|PRE_COMMIT_ALLOW_NO_CONFIG|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_PARAMETERS)=/;
 // An alias body that itself skips hooks or signing.
 const ALIAS_BYPASS = /--no-veri|--no-gpg|\s-[A-Za-z]*n[A-Za-z]*(\s|$)|hookspath|gpg\.program/i;
+// Whether a clustered short option sets flag: `-nmwip.` is -n -m wip. Letters after one that
+// takes a value (-m, -F, -c, -C, -t, -S) are that value, not flags.
+function shortCluster(arg, flag) {
+  const m = /^-([A-Za-z][^\s]*)/.exec(arg);
+  if (!m) return false;
+  for (const ch of m[1]) {
+    if (ch === flag) return true;
+    if ("mFcCtS".includes(ch) || !/[A-Za-z]/.test(ch)) return false;
+  }
+  return false;
+}
 const TF = new Set(["terraform", "tofu", "terragrunt"]);
 // gh subcommands that write to GitHub, by group. Deletes have their own rule; `gh api` writes are
 // found by method in ghWrite.
@@ -61,7 +83,7 @@ const NOISE = new Set(["cd", "export", "set", "source", ".", "true"]);
 // fails closed.
 function parse(cmd) {
   const commands = [];
-  let pipeline = [], tokens = [], word = "", quote = "", inWord = false, heredocs = [], unsafe = false;
+  let pipeline = [], tokens = [], word = "", quote = "", inWord = false, heredocs = [], unsafe = false, heredoc = false;
   const endWord = () => { if (inWord) tokens.push(word); word = ""; inWord = false; };
   const endStage = () => { endWord(); if (tokens.length) pipeline.push(tokens); tokens = []; };
   const endCommand = () => { endStage(); if (pipeline.length) commands.push(pipeline); pipeline = []; };
@@ -85,6 +107,7 @@ function parse(cmd) {
       // it is plain text. Either way it is not a heredoc. They can open on an earlier line, and
       // counting closers is fooled by one in quotes, so any opener before it fails closed.
       if (/\(\(|\$\[|\$\{|\w\[/.test(cmd.slice(0, i))) unsafe = true;
+      else heredoc = true;
       endWord();
       i += 2;
       const tabs = cmd[i] === "-";
@@ -127,6 +150,7 @@ function parse(cmd) {
   }
   endCommand();
   commands.unsafe = unsafe || heredocs.length > 0;
+  commands.heredoc = heredoc;
   return commands;
 }
 
@@ -207,24 +231,24 @@ export function check(tokens) {
     const configKey = (re) => sub === "config" && args.some((a) => re.test(a)) && !args.some((a) => a === "--get" || a === "--get-all" || a === "--unset");
     const configAlias = configKey(/^alias\./i);
     if (args.some((a) => /^--no-veri/.test(a))
-      || (sub === "commit" && args.some((a) => /^-[A-Za-z]*n[A-Za-z]*$/.test(a)))
+      || (sub === "commit" && args.some((a) => /^-[A-Za-z]*n[A-Za-z]*$/.test(a) || shortCluster(a, "n")))
       || optValues.some((v) => /^core\.hookspath=/i.test(v) || /^alias\./i.test(v))
       || args.some((a) => /^--config-env=core\.hookspath=/i.test(a))
       || configKey(/^core\.hookspath$/i)
       || (configAlias && args.some((a) => ALIAS_BYPASS.test(a)))
       || (skipEnv && ["commit", "push", "merge", "rebase", "cherry-pick"].includes(sub)))
       hits.push(["git-no-verify", "git hook bypass (--no-verify, commit -n, SKIP=, core.hooksPath)"]);
-    if (args.some((a) => /^--no-gpg/.test(a))
+    // git accepts any unambiguous prefix of a long option: --no-g is --no-gpg-sign, --am is --amend.
+    if (args.some((a) => /^--no-gp?(g|$)/.test(a))
       || optValues.some((v) => /^(commit|tag)\.gpgsign=(false|0|no|off)$/i.test(v) || /^gpg\.program=/i.test(v))
       || (sub === "config" && args.some((a) => /gpgsign/i.test(a)) && args.some((a) => /^(false|0|no|off)$/i.test(a)))
       || (configKey(/^gpg\.program$/i) && args.indexOf(args.find((a) => /^gpg\.program$/i.test(a))) < args.length - 1))
       hits.push(["git-no-sign", "git signing bypass (--no-gpg-sign, gpgsign=false)"]);
-    if (sub === "commit" && args.includes("--amend")) hits.push(["git-amend", "git commit --amend REWRITES THE LAST COMMIT"]);
+    if (sub === "commit" && args.some((a) => /^--am(e(nd?)?)?$/.test(a))) hits.push(["git-amend", "git commit --amend REWRITES THE LAST COMMIT"]);
     if (configAlias) hits.push(["git-config-alias", "git config alias.* defines a new git command"]);
-    // Continuing a rebase that already stopped only commits the resolution; starting, skipping
-    // (drops the commit) or aborting one still asks.
-    const continuing = sub === "rebase" && args.slice(args.indexOf("rebase") + 1).join(" ") === "--continue";
-    if (GIT_ASK.has(sub) && !continuing) hits.push([`git-${sub}`, `git ${sub}`]);
+    const force = sub === "push" && args.some((a) => /^(--force|--force-with-lease|--force-if-includes|--mirror)(=|$)|^-[A-Za-z]*f|^\+/.test(a));
+    if (GIT_HISTORY.has(sub) || force) hits.push(["git-history", force ? "git push --force rewrites history" : `git ${sub} changes history`]);
+    else if (GIT_ASK.has(sub)) hits.push([`git-${sub}`, `git ${sub}`]);
     else if (sub === "branch" && args.some((a) => /^-[dDmM]$/.test(a))) hits.push(["git-branch-delete", "git branch delete/rename"]);
     else if (sub === "worktree" && args.includes("remove")) hits.push(["git-worktree-remove", "git worktree remove"]);
     else if (sub === "reflog" && args.some((a) => a === "expire" || a === "delete")) hits.push(["git-reflog", "git reflog expire/delete"]);
@@ -249,44 +273,24 @@ export function check(tokens) {
 
 // ---- Factory profile ----
 // `wb factory` runs pi headless, where anything that would ask is denied. wb sets WB_FACTORY=1,
-// WB_WORKTREE and WB_BRANCH on pi; with all three the run may commit on its branch in its worktree,
-// delete files inside that worktree and repeat a command family up to FACTORY_LOOP_LIMIT times.
-// Every other rule stands.
+// WB_WORKTREE and WB_BRANCH on pi; with all three the run may delete files inside that worktree and
+// repeat a command family up to FACTORY_LOOP_LIMIT times. Every other rule stands. (Commits need
+// no grant: no rule asks for them.)
 export function factoryProfile(env) {
   const { WB_FACTORY, WB_WORKTREE, WB_BRANCH } = env ?? {};
   if (WB_FACTORY !== "1" || !WB_BRANCH || !WB_WORKTREE?.startsWith("/") || resolve(WB_WORKTREE) === "/") return null;
   return { worktree: WB_WORKTREE, branch: WB_BRANCH };
 }
 
-// The branch checked out in dir, or null when git can't say.
-function branchOf(dir) {
-  try {
-    return execFileSync("git", ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  } catch { return null; }
-}
-
-// The only commit the factory grant accepts, matched on the raw command bash will see, not on
-// parse()'s unquoted tokens: bash expands braces, parameters, $'...', globs and IFS splits into
-// options (`{--amend,}`, `$'-n'`), and check misses some spellings git accepts (`--am`, `--no-g`).
-// So: `git commit` (or the cm alias), then only -a, -q, -s and their long forms, --allow-empty, and
-// -m/-F with a value that is a single-quoted string or a plain word bash leaves alone.
-const COMMIT_VALUE = String.raw`(?:'[^']*'|[\w./:@+=,-]+)`;
-const COMMIT_OPT = String.raw`(?:-[aqs]+|--all|--quiet|--signoff|--allow-empty`
-  + String.raw`|(?:-[aqs]*[mF]|--message|--file)[ \t]+${COMMIT_VALUE}|--(?:message|file)=${COMMIT_VALUE})`;
-const PLAIN_COMMIT = new RegExp(String.raw`^[ \t]*git[ \t]+(?:commit|cm)(?:[ \t]+${COMMIT_OPT})*[ \t]*$`);
-
-// The names of the hits a factory profile leaves standing. Both exceptions fail closed: anything
-// that could make the command act somewhere else (a cd, an env or wrapper prefix, a git global
-// option, a nested command, shell expansion) keeps the hit. Without the raw command, no commit is granted.
-export function factoryFilter(profile, hits, stages, cwd, branchOf, command) {
+// The names of the hits a factory profile leaves standing. The rm exception fails closed: anything
+// that could make the command act somewhere else (a nested command, shell expansion) keeps the hit.
+export function factoryFilter(profile, hits, stages, cwd) {
   const names = hits.map(([name]) => name);
   if (!profile) return names;
   let wt, here;
   try { wt = realpathSync(profile.worktree); here = realpathSync(cwd); } catch { return names; }
   // Strictly inside the worktree, and not in its .git, whatever the case (macOS file names ignore it).
   const inside = (p) => p.startsWith(`${wt}/`) && !/^\.git(\/|$)/i.test(p.slice(wt.length + 1));
-  const commitOk = () => PLAIN_COMMIT.test(String(command ?? ""))
-    && (here === wt || inside(here)) && branchOf(here) === profile.branch;
   // rm follows symlinks in a path's parents, and in the path itself when it ends in / or `.`, so the
   // check is repeated on disk. A `..` after a symlink leaves the directory it reads as, so it keeps
   // the hit, as does anything the shell expands or redirects, or a non-ASCII name the file system
@@ -310,7 +314,7 @@ export function factoryFilter(profile, hits, stages, cwd, branchOf, command) {
     const paths = end < 0 ? flagged : [...flagged, ...s.slice(end + 1)];
     return paths.length > 0 && paths.every(pathOk);
   });
-  return names.filter((n) => !(n === "git-commit" && commitOk()) && !((n === "rm" || n === "rmdir") && rmOk()));
+  return names.filter((n) => !((n === "rm" || n === "rmdir") && rmOk()));
 }
 
 // A gh command that changes something on GitHub: a GH_ASK subcommand, or a `gh api` call with a
@@ -528,7 +532,7 @@ const FLAG_END = String.raw`(\s|$|['")\x60;&|])`;
 const RAW_RULES = [
   ["git-no-verify", "git hook bypass (--no-verify, commit -n, SKIP=, core.hooksPath)", new RegExp(String.raw`\bgit\b[\s\S]*(--no-veri|\bcommit\b[\s\S]*\s-[A-Za-z]*n[A-Za-z]*${FLAG_END}|core\.hookspath|\balias\.\w+=)`, "i")],
   ["git-no-verify", "git hook bypass (--no-verify, commit -n, SKIP=, core.hooksPath)", /\b(SKIP|HUSKY|LEFTHOOK|PRE_COMMIT_ALLOW_NO_CONFIG|GIT_CONFIG_(COUNT|KEY_\d+|PARAMETERS))=[\s\S]*\bgit\b[\s\S]*\b(commit|push|merge|rebase|cherry-pick)\b/],
-  ["git-no-sign", "git signing bypass (--no-gpg-sign, gpgsign=false)", /\bgit\b[\s\S]*(--no-gpg|gpgsign[=\s]+(false|0|no|off)\b|gpg\.program[=\s])/i],
+  ["git-no-sign", "git signing bypass (--no-gpg-sign, gpgsign=false)", /\bgit\b[\s\S]*(--no-gp?(g|\b)|gpgsign[=\s]+(false|0|no|off)\b|gpg\.program[=\s])/i],
   ["rm", "rm", /(^|[\s;&|(`"'\\/])rm\b/],
   ["find-delete", "find -delete", /\bfind\b[\s\S]*\s-delete\b/],
   ["rmdir", "rmdir", /(^|[\s;&|(`"'\\/])rmdir\b/],
@@ -540,13 +544,18 @@ const RAW_RULES = [
   ["gh-write", "gh command that writes to GitHub", /\bgh\s+api\b[\s\S]*(-X|--method)\s*=?\s*['"]?(POST|PUT|PATCH)\b/i],
   ["gh-write", "gh command that writes to GitHub", /^(?![\s\S]*\bgh\s+api\s+graphql\b)[\s\S]*\bgh\s+api\b[\s\S]*\s(-f|-F|--field|--raw-field|--input)(\s|=|$)/],
   ["gh-write", "gh command that writes to GitHub", /\bgh\s+api\s+graphql\b[\s\S]*\bmutation\b/],
-  ["git-amend", "git commit --amend REWRITES THE LAST COMMIT", /\bgit\b[\s\S]*\bcommit\b[\s\S]*--amend\b/],
+  ["git-amend", "git commit --amend REWRITES THE LAST COMMIT", /\bgit\b[\s\S]*\bcommit\b[\s\S]*--am(e(nd?)?)?\b/],
   ["git-amend", "git commit --amend REWRITES THE LAST COMMIT", /\bgit\s+can?\b/],
-  ["git-alias", "git.nix alias for commit/checkout/rebase/worktree remove", /\bgit\s+(cm|co|cb|rewrite|sync|wr)\b/],
+  ["git-alias", "git.nix alias for checkout/worktree remove", /\bgit\s+(co|cb|wr)\b/],
+  ["git-history", "git.nix alias for rebase", /\bgit\s+(rewrite|sync)\b/],
   ["git-stash-drop", "git stash drop/clear", /\bgit\b[\s\S]*\bstash\s+(drop|clear)\b/],
   ["git-switch-discard", "git switch that discards changes", /\bgit\b[\s\S]*\bswitch\b[\s\S]*(--discard-changes|\s-f\b|--force)/],
   // `(?![\w-])` keeps merge-base, commit-tree and the like from reading as merge or commit.
   ...[...GIT_ASK].map((s) => [`git-${s}`, `git ${s}`, new RegExp(`\\bgit\\b[\\s\\S]*\\b${s}\\b(?![\\w-])`)]),
+  // The subcommand must follow git and its global options, so a commit message that says
+  // "Replace x" or "Merge y" is not taken for one.
+  ["git-history", "git command that changes history", new RegExp(`\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+(${[...GIT_HISTORY].join("|")}|rewrite|sync)\\b(?![\\w-])`)],
+  ["git-history", "git push --force rewrites history", /\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+push\b[^\n;&|]*(\s--force|\s--mirror|\s-[A-Za-z]*f|\s\+\S)/],
 ];
 
 function isNested(stage, command) {
@@ -1167,7 +1176,9 @@ export default function (pi: ExtensionAPI) {
     const requests = mcpBypass(command);
     if (requests.length) hits.push(["mcp-bypass", "direct call to an API that has an MCP server"]);
     // A heredoc it can't read for sure may hide commands, so ask, and run the raw rules too.
-    if (parsed.unsafe) hits.push(["heredoc-unclear", "heredoc pi-guard can't parse (no closing line, or `<<` near `((`)"]);
+    // The tokenizer doesn't look inside "$(...)"; there a heredoc shows as `<<WORD` ending its line.
+    if (parsed.heredoc || /(^|[^<])<<-?[ \t]*(['"]?)[A-Za-z_][\w.-]*\2[ \t]*(\)[ \t]*)?\n/.test(command)) hits.push(["heredoc", "heredoc (<<EOF)"]);
+    else if (parsed.unsafe) hits.push(["heredoc-unclear", "heredoc pi-guard can't parse (no closing line, or `<<` near `((`)"]);
     if (parsed.unsafe || stages.some((s) => isNested(s, command)) || NESTED.test(command)) {
       for (const [name, why, re] of RAW_RULES) {
         if (re.test(command) && !hits.some(([n]) => n === name)) hits.push([name, why]);
@@ -1199,8 +1210,8 @@ export default function (pi: ExtensionAPI) {
     for (const hit of found) if (LIVE_ASK.has(hit[0]) || hit[0] === "narration") hits.push(hit);
     const shadow = found.map(([name]) => name).filter((n) => !LIVE_ASK.has(n) && n !== "narration");
     const print = fingerprint(ctx.cwd ?? "", command.replace(/\s+/g, " ").trim());
-    const standing = factoryFilter(profile, hits, stages, ctx.cwd ?? "", branchOf, command);
-    const waived = hits.filter(([name]) => !standing.includes(name)).map(([name]) => (name === "git-commit" ? "factory-commit" : "factory-rm"));
+    const standing = factoryFilter(profile, hits, stages, ctx.cwd ?? "");
+    const waived = hits.filter(([name]) => !standing.includes(name)).map(() => "factory-rm");
     hits = hits.filter(([name]) => standing.includes(name));
     if (!hits.length) {
       if (waived.length) {
@@ -1243,6 +1254,12 @@ export default function (pi: ExtensionAPI) {
     } else if (amend) {
       answer = "deny";
       reason = "Denied by pi-guard: never amend commits. Make a new commit instead.";
+    } else if (rules.includes("git-history")) {
+      answer = "deny";
+      reason = GIT_HISTORY_DENY;
+    } else if (rules.includes("heredoc")) {
+      answer = "deny";
+      reason = HEREDOC_DENY;
     } else if (compound) {
       answer = "deny";
       reason = "Denied by pi-guard: git push and gh commands that write to GitHub must each run as its own command, "

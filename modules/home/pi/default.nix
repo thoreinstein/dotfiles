@@ -6,7 +6,7 @@ let
 
   # Installed on every host, ticket workflow skills included. Skills that stay
   # machine-local are files in ~/.pi/agent/skills/, not in this repo.
-  skills = [ "adversarial-review" "ci-fix" "comment-best-practices" "compound" "create-ticket" "docs-review" "how-to-write-a-sentence" "plan-review" "pr-comments" "pr-review" "rebase" "ticket-implement" "ticket-plan" "ticket-pr" "wrap-up" ];
+  skills = [ "adversarial-review" "ci-fix" "comment-best-practices" "compound" "create-ticket" "docs-review" "how-to-write-a-sentence" "plan-review" "pr-comments" "pr-review" "ticket-implement" "ticket-plan" "ticket-pr" "wrap-up" ];
 in
 {
   programs.pi-coding-agent = {

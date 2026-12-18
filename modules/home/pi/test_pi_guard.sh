@@ -76,32 +76,33 @@ assert.deepEqual(rules("git stash"), []);
 assert.deepEqual(rules("git stash pop"), []);
 assert.deepEqual(rules("git switch main"), []);
 
-// --amend is called out on its own, ahead of the plain commit prompt
-assert.deepEqual(rules("git commit --amend --no-edit"), ["git-amend", "git-commit"]);
-assert.deepEqual(rules("git commit -m fix"), ["git-commit"]);
+// a plain commit trips nothing; --amend is called out on its own
+assert.deepEqual(rules("git commit --amend --no-edit"), ["git-amend"]);
+assert.deepEqual(rules("git commit -m fix"), []);
 
 // hook and signing bypasses are their own rules; -n is only a bypass on commit (push -n is a dry run)
-assert.deepEqual(rules("git commit --no-verify -m x"), ["git-no-verify", "git-commit"]);
-assert.deepEqual(rules("git commit -n -m x"), ["git-no-verify", "git-commit"]);
-assert.deepEqual(rules("git commit -anm x"), ["git-no-verify", "git-commit"]);
-assert.deepEqual(rules("git -c core.hooksPath=/dev/null commit -m x"), ["git-no-verify", "git-commit"]);
+assert.deepEqual(rules("git commit --no-verify -m x"), ["git-no-verify"]);
+assert.deepEqual(rules("git commit -n -m x"), ["git-no-verify"]);
+assert.deepEqual(rules("git commit -anm x"), ["git-no-verify"]);
+assert.deepEqual(rules("git -c core.hooksPath=/dev/null commit -m x"), ["git-no-verify"]);
 assert.deepEqual(rules("git config core.hooksPath /dev/null"), ["git-no-verify"]);
 assert.deepEqual(rules("git config --get core.hooksPath"), []);
-assert.deepEqual(rules("SKIP=shellcheck git commit -m x"), ["git-no-verify", "git-commit"]);
+assert.deepEqual(rules("SKIP=shellcheck git commit -m x"), ["git-no-verify"]);
 assert.deepEqual(rules("SKIP=shellcheck git status"), []);
 assert.deepEqual(rules("git push -n"), ["git-push"]);
-assert.deepEqual(rules("git commit --no-gpg-sign -m x"), ["git-no-sign", "git-commit"]);
-assert.deepEqual(rules("git -c commit.gpgsign=false commit -m x"), ["git-no-sign", "git-commit"]);
+assert.deepEqual(rules("git commit --no-gpg-sign -m x"), ["git-no-sign"]);
+assert.deepEqual(rules("git -c commit.gpgsign=false commit -m x"), ["git-no-sign"]);
 assert.deepEqual(rules("git config commit.gpgsign false"), ["git-no-sign"]);
 assert.deepEqual(rules("git config --get commit.gpgsign"), []);
 
-// continuing a rebase that already stopped doesn't ask; starting, skipping or aborting one does
-assert.deepEqual(rules("git rebase --continue"), []);
-assert.deepEqual(rules("GIT_EDITOR=true git rebase --continue"), []);
-assert.deepEqual(rules("git rebase origin/main"), ["git-rebase"]);
-assert.deepEqual(rules("git rebase --skip"), ["git-rebase"]);
-assert.deepEqual(rules("git rebase --abort"), ["git-rebase"]);
-assert.deepEqual(rules("git rebase -i --continue HEAD~3"), ["git-rebase"]);
+// anything that changes history is git-history, rebase --continue and force pushes included
+for (const c of ["git rebase --continue", "GIT_EDITOR=true git rebase --continue", "git rebase origin/main", "git rebase --abort",
+  "git merge main", "git cherry-pick abc", "git reset --hard HEAD~1", "git reset --soft HEAD~1", "git revert abc", "git pull",
+  "git pull --rebase origin main", "git filter-repo --path x", "git update-ref refs/heads/x y", "git replace a b",
+  "git sync", "git rewrite HEAD~3", "git push -f", "git push --force-with-lease origin x", "git push origin +main", "git push -uf origin x"])
+  assert.deepEqual(rules(c), ["git-history"], c);
+assert.deepEqual(rules("git merge-base main HEAD"), []);
+assert.deepEqual(rules("git push -u origin x"), ["git-push"]);
 
 // rm of paths inside a real temp dir doesn't ask; anything that could land elsewhere does
 const fsm = await import("node:fs");
@@ -230,6 +231,8 @@ const verdict = async (command) => {
   if (/skipping hooks/.test(res.reason)) return "deny:hooks";
   if (/commit signing/.test(res.reason)) return "deny:sign";
   if (/never amend/.test(res.reason)) return "deny:amend";
+  if (/never change git history/.test(res.reason)) return "deny:history";
+  if (/heredocs \(<<EOF\) are never allowed/.test(res.reason)) return "deny:heredoc";
   if (/one git command per call/.test(res.reason)) return "deny:git-compound";
   if (/as its own command/.test(res.reason)) return "deny:compound";
   return "deny:other";
@@ -269,23 +272,27 @@ for (const cmd of [
 for (const cmd of ["rtk git ca -m x", "(git can)", "git cb x && git ca"]) assert.equal(await verdict(cmd), "deny:amend", cmd);
 for (const cmd of [
   "caffeinate git push --force",
-  "arch -arm64 git push",
-  "rtk git push",
   "sudo -u root git reset --hard",
   "! git reset --hard",
-  "for i in 1; do rm -rf ~/x; done",
   "while true; do git push -f; done",
+  "git rewrite HEAD~3",
+  "git sync",
+  "git push \\\n--force",
+  "bash -c 'git rebase main'",
+  "echo $(git cherry-pick abc)",
+]) assert.equal(await verdict(cmd), "deny:history", cmd);
+assert.equal(await verdict("git cm x"), "allow");
+for (const cmd of [
+  "arch -arm64 git push",
+  "rtk git push",
+  "for i in 1; do rm -rf ~/x; done",
   "(rm -rf x)",
   "{ git push; }",
   "git co .",
-  "git cm x",
-  "git rewrite HEAD~3",
-  "git sync",
   "git wr path",
   "git config alias.st status",
   "bash -c '/bin/rm -rf x'",
   "sh -c '\\rm -rf x'",
-  "git push \\\n--force",
   "cd x && # it's wedged\ngit push",
   "# don't worry\ngh run cancel 1",
   "ls # it's fine\nrm -rf x",
@@ -293,11 +300,27 @@ for (const cmd of [
   "cd /x && git push -u origin HEAD",
   "git -C /x push",
   "cd x\ngit push",
-  // a heredoc body is data: its quotes don't swallow the lines after it
+]) assert.equal(await verdict(cmd), "ask", cmd);
+// every heredoc is denied without asking, whatever follows it; a here-string is fine
+for (const cmd of [
   "cat > f <<'EOF'\nit's\nEOF\nrm -rf x",
   "cat > f <<EOF\nsay \"hi\nEOF\nrm -rf x",
   "cat <<-EOF > f\n\tit's\n\tEOF\nrm -rf x",
-]) assert.equal(await verdict(cmd), "ask", cmd);
+  "cat > /tmp/b.md <<'EOF'\nIt's done\nEOF\ngh pr create --body-file /tmp/b.md",
+  "cat > /tmp/b.md <<EOF\nsay \"hi\nEOF\ngit push",
+  "cat <<A <<'B'\nit's\nA\ndon't\nB\ngit push",
+  "cat > f <<E'OF'\nit's\nEOF\ngit push",
+  "cat > f <<\"E\"OF\nit's\nEOF\ngit push",
+  "cat > f <<'EOF'\ngit push\nrm -rf /\nEOF",
+  "cat <<-EOF > f\n\tgh pr create --fill\n\tEOF\necho ok",
+  "cat > f <<'EOF'\nEO\\\nF\nrm -rf x\nEOF",
+  "cat > f <<EOF\nC:\\\\\nEOF",
+  "cat > f <<'EOF'\nit's\n",
+  "python3 - <<'EOF'\nprint(1)\nEOF",
+  "git commit -F - <<'EOF'\nmsg\nEOF",
+  "gh pr create --title t --body \"$(cat <<'EOF'\nIt's done\nEOF\n)\"",
+]) assert.equal(await verdict(cmd), "deny:heredoc", cmd);
+assert.equal(await verdict("cat <<<\"git push\""), "allow");
 
 // pi-background-tasks' bg_run runs a shell command outside the bash tool: same rules apply
 const bgVerdict = async (command) => {
@@ -307,7 +330,8 @@ const bgVerdict = async (command) => {
   if (!res?.block) return asked ? "ask" : "allow";
   return /skipping hooks/.test(res.reason) ? "deny:hooks" : "deny:other";
 };
-assert.equal(await bgVerdict("git push --force"), "ask");
+assert.equal(await bgVerdict("git push --force"), "deny:other");
+assert.equal(await bgVerdict("git push"), "ask");
 assert.equal(await bgVerdict("rm -rf x"), "ask");
 assert.equal(await bgVerdict("git commit --no-verify -m x"), "deny:hooks");
 assert.equal(await bgVerdict("npm test"), "allow");
@@ -320,32 +344,30 @@ for (const cmd of [
   "git commit -m x; echo; git log --oneline -1; git push 2>&1 | tail -1",
   "if git push; then gh pr create --fill; fi",
   "git log\\\n#; git push",
-  "cat > /tmp/b.md <<'EOF'\nIt's done\nEOF\ngh pr create --body-file /tmp/b.md",
-  "cat > /tmp/b.md <<EOF\nsay \"hi\nEOF\ngit push",
-  "cat <<A <<'B'\nit's\nA\ndon't\nB\ngit push",
   "echo $(gh api repos/o/r/issues -f title=x)",
-  // bash strips quotes anywhere in the delimiter word
-  "cat > f <<E'OF'\nit's\nEOF\ngit push",
-  "cat > f <<\"E\"OF\nit's\nEOF\ngit push",
 ]) assert.equal(await verdict(cmd), "deny:compound", cmd);
 // a git command that changes state sharing a call with another command is denied too
 for (const cmd of [
+  "git checkout ORIG_HEAD -- foo && git diff --check",
+  "git stash drop || git status",
+]) assert.equal(await verdict(cmd), "deny:git-compound", cmd);
+// history changes are denied as such, chained or not
+for (const cmd of [
   "git checkout ORIG_HEAD -- $(git diff --name-only --diff-filter=U) && git diff --check; GIT_EDITOR=true git rebase --continue",
-  "git add -A && git commit -m x",
   "git status; git reset --hard",
   "git rebase main 2>&1 | tail -5",
-  "git stash drop || git status",
-  "make check && git commit -m x",
   "git sync && git log --oneline -3",
-]) assert.equal(await verdict(cmd), "deny:git-compound", cmd);
-// read-only git chains, and a state change behind only a cd, still run
+  "GIT_EDITOR=true git rebase --continue",
+]) assert.equal(await verdict(cmd), "deny:history", cmd);
+// read-only git chains and commits, chained or not, run
 for (const cmd of [
   "git status -sb && git log --oneline -3",
   "git diff --stat; git diff --check",
   "git log --oneline | head -5",
-  "GIT_EDITOR=true git rebase --continue",
+  "git add -A && git commit -m x",
+  "make check && git commit -m x",
+  "cd /x && git commit -m x",
 ]) assert.equal(await verdict(cmd), "allow", cmd);
-assert.equal(await verdict("cd /x && git commit -m x"), "ask");
 // a heredoc the guard can't be sure of fails closed: unterminated, or `<<` that may be arithmetic
 for (const cmd of [
   "cat > f <<'EOF'\nit's\nrm -rf x",
@@ -369,7 +391,6 @@ for (const cmd of [
   // unquoted delimiter: bash joins `EO\` + `F` into `EOF` and ends the heredoc there
   "cat <<EOF\nEO\\\nF\nrm -rf x\nEOF",
 ]) assert.notEqual(await verdict(cmd), "allow", cmd);
-assert.equal(await verdict("cat > f <<'EOF'\nit's\n"), "ask");
 for (const cmd of [
   "sudo -u root git status",
   "rtk git status",
@@ -387,12 +408,6 @@ for (const cmd of [
   // a command inside a comment never runs; a comment of 3+ plain words is narration (tested below)
   "git status # git push",
   "echo a#b; git log -1",
-  "cat > f <<'EOF'\ngit push\nrm -rf /\nEOF",
-  "cat <<-EOF > f\n\tgh pr create --fill\n\tEOF\necho ok",
-  "cat <<<\"git push\"",
-  // a quoted delimiter keeps backslash-newline literal, and `\\` is an escaped backslash
-  "cat > f <<'EOF'\nEO\\\nF\nrm -rf x\nEOF",
-  "cat > f <<EOF\nC:\\\\\nEOF",
 ]) assert.equal(await verdict(cmd), "allow", cmd);
 console.log("pi-guard wrappers/grouping/aliases: ok");
 
@@ -424,7 +439,6 @@ for (const cmd of [
   "bash -c 'gh pr create --fill'",
   "URL=$(gh pr create --fill)",
   "R=$(gh api --method=POST repos/o/r/dispatches)",
-  "gh pr create --title t --body \"$(cat <<'EOF'\nIt's done\nEOF\n)\"",
 ]) assert.equal(await verdict(cmd), "ask", cmd);
 for (const cmd of [
   "gh pr view 1 --json headRefOid,url",
@@ -1096,48 +1110,18 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
   fsm.symlinkSync(join(wt, ".git"), join(wt, "build", "g"));
   const profile = { worktree: wt, branch: "ABC-1" };
   const stagesOf = (cmd) => cmd.split(/ && | ; /).map((s) => s.split(" "));
-  const left = (cmd, { cwd = wt, branch = "ABC-1", p = profile } = {}) =>
-    factoryFilter(p, stagesOf(cmd).flatMap(check), stagesOf(cmd), cwd, () => branch, cmd);
+  const left = (cmd) => factoryFilter(profile, stagesOf(cmd).flatMap(check), stagesOf(cmd), wt);
   // The worktree is in a temp dir, where check already lets an absolute path through, so rm cases
   // start from an explicit rm hit.
-  const rmLeft = (cmd, { cwd = wt, p = profile } = {}) => factoryFilter(p, [["rm", "rm"]], stagesOf(cmd), cwd, () => "ABC-1");
+  const rmLeft = (cmd, { cwd = wt, p = profile } = {}) => factoryFilter(p, [["rm", "rm"]], stagesOf(cmd), cwd);
 
-  // commit grant: one plain `git commit` in the worktree, on the ticket branch
-  assert.deepEqual(left("git commit -m x", { cwd: join(wt, "sub") }), []);
+  // commits need no grant; amend, hook and signing bypasses and history changes still stand
   assert.deepEqual(left("git commit -m x"), []);
-  assert.deepEqual(left("git cm -m x"), []);
-  assert.deepEqual(left("git commit -m x", { p: null }), ["git-commit"]);
-  assert.deepEqual(left("git commit -m x", { branch: "main" }), ["git-commit"]);
-  assert.deepEqual(left("git commit -m x", { branch: null }), ["git-commit"]);
-  assert.deepEqual(left("git commit -m x", { cwd: outside }), ["git-commit"]);
-  assert.deepEqual(left("git commit -m x", { cwd: join(wt, ".git") }), ["git-commit"]);
-  assert.deepEqual(left("git -C /elsewhere commit -m x"), ["git-commit"]);
-  assert.deepEqual(left("git --git-dir=/elsewhere/.git commit -m x"), ["git-commit"]);
-  assert.deepEqual(left("git --work-tree /elsewhere commit -m x"), ["git-commit"]);
-  assert.deepEqual(left("git -c core.worktree=/elsewhere commit -m x"), ["git-commit"]);
-  assert.deepEqual(left("GIT_DIR=/elsewhere/.git git commit -m x"), ["git-commit"]);
-  assert.deepEqual(left("sudo git commit -m x"), ["git-commit"]);
-  assert.deepEqual(left("git commit -m `id`"), ["git-commit"]);
-  assert.deepEqual(left("git commit --amend -m x"), ["git-amend", "git-commit"]);
-  assert.deepEqual(left("git commit -n -m x"), ["git-no-verify", "git-commit"]);
-  assert.deepEqual(left("git commit --no-gpg-sign -m x"), ["git-no-sign", "git-commit"]);
-  assert.deepEqual(left("git add . && git commit -m x"), ["git-commit"]);
-  assert.deepEqual(left("cd /elsewhere && git commit -m x"), ["git-commit"]);
+  assert.deepEqual(left("git commit --amend -m x"), ["git-amend"]);
+  assert.deepEqual(left("git commit -n -m x"), ["git-no-verify"]);
+  assert.deepEqual(left("git commit --no-gpg-sign -m x"), ["git-no-sign"]);
   assert.deepEqual(left("git push"), ["git-push"]);
-  assert.deepEqual(left("git reset --hard"), ["git-reset"]);
-  // the raw command must match a plain commit grammar: prefixes git accepts for amend, no-verify or
-  // no-gpg-sign, anything else unknown, and anything the shell could expand keep the hit
-  for (const cmd of ["git commit -am x", "git commit -m x -a", "git commit --message=x", "git commit -m 'fix: a b'",
-    "git commit -F msg.txt", "git commit --allow-empty -m x", "git commit -s -q -m x"]) {
-    assert.deepEqual(left(cmd), [], cmd);
-  }
-  for (const cmd of ["git commit --am -m x", "git commit --amen -m x", "git commit --no-g -m x", "git commit --no-gp -m x",
-    "git commit -nmwip.", "git commit -anm x", "git commit --author=x -m y", "git commit -m", "git commit -e -m x",
-    "git commit -mx", "git commit -m x -- a/b.txt", "git commit -m x {--amend,}", "git commit -m x *"]) {
-    assert.deepEqual(left(cmd).includes("git-commit"), true, cmd);
-  }
-  assert.deepEqual(factoryFilter(profile, [["git-commit", "git commit"]], stagesOf("git commit -m x"), wt, () => "ABC-1"), ["git-commit"],
-    "no raw command, no commit grant");
+  assert.deepEqual(left("git reset --hard"), ["git-history"]);
 
   // rm: every path strictly inside the worktree and outside its .git
   assert.deepEqual(rmLeft("rm -rf build"), []);
@@ -1198,7 +1182,6 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
     ["git commit --amend -m x", /never amend/],
     ["git commit -n -m x", /skipping hooks/],
     ["git commit --no-gpg-sign -m x", /commit signing/],
-    ["git add . && git commit -m x", /one git command per call/],
     ["git push", /no UI is available/],
     ["rm -rf ../other", /no UI is available/],
   ]) {
@@ -1213,37 +1196,18 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
   for (const cmd of [
     "git commit --am -m x", "git commit --amen -m x", "git commit --no-g -m x", "git commit --no-gp -m x",
     "git commit -nm'a b'", "git commit -nmwip.",
-    'git commit -m "$(git -C /elsewhere commit --allow-empty -m y)"', 'git commit -m "`id`"', 'git commit -m "<(id)"',
-    // shell expansion that turns into an option: braces, parameters, ANSI-C quoting, IFS, globs
-    "git commit -m x {--amend,}", "git commit -m x {-n,}", "git commit -m x {--no-g,}", "git commit -m x ${HOME:+--amend}",
-    "git commit -m x $'--amend'", "git commit -m x $'-n'", "git commit -m x a${IFS}--amend", "git commit {-m,x,--amend}",
-    "git commit -m x [-]-amend", "git commit -m x *", 'git commit -m "$HOME"', "git commit -m a${IFS}b", 'git commit -m "a${IFS}b"',
-    "git commit -m x\\ --amend", "git commit -m x # --amend", "git commit -m 'x'--amend", "git commit -m ~",
     "rm -rf build/*/x", "rm -rf build/l*/", "rm -rf build/*/", "rm -rf build/g*/index",
   ]) assert.equal((await fresh().bash(cmd))?.block, true, cmd);
   for (const cmd of ["rm -rf build/*", "rm -rf 'build/l'"]) assert.equal(await fresh().bash(cmd), undefined, cmd);
-  // the commit grant end to end needs a real repo to read the branch from
-  if (haveGit) {
-    const c = fresh();
-    assert.equal(await c.bash("git commit -m 'fix: a b'"), undefined);
-    assert.equal(await c.bash("git commit -am wip"), undefined);
-    assert.equal(await c.bash("git commit -a -s -m 'feat: a multi-word message, with $HOME and `id` kept literal'"), undefined);
-    const crecs = guardLog().filter((e) => e.session_id === `factory-${n - 1}`);
-    assert.deepEqual(crecs.map((e) => [e.rules, e.answer, e.auto]), Array(3).fill([["factory-commit"], "allow", true]));
-    execFileSync("git", ["-C", wt, "checkout", "-q", "-b", "main"], { env: gitEnv });
-    try {
-      assert.deepEqual(await fresh().bash("git commit -m x"), { block: true, reason: noUI }, "another branch");
-    } finally {
-      execFileSync("git", ["-C", wt, "checkout", "-q", "ABC-1"], { env: gitEnv });
-    }
-  } else {
-    assert.deepEqual(await fresh().bash("git commit -m x"), { block: true, reason: noUI }, "no branch to read");
-  }
+  // commits run in any shape, a message naming a history command included
+  for (const cmd of ["git commit -m 'fix: a b'", "git commit -am wip", 'git commit -m "$HOME" -- a/b.txt', "cd /x && git commit -m x",
+    "git commit -m 'Replace the merge and reset paths'", 'git commit -m "$(printf \'Merge pull request, revert x\')"'])
+    assert.equal(await fresh().bash(cmd), undefined, cmd);
 
   // without WB_FACTORY nothing changes
   const plain = session("factory-off", { hasUI: false });
   plain.ctx.cwd = wt;
-  assert.deepEqual(await plain.bash("git commit -m x"), { block: true, reason: noUI });
+  assert.equal(await plain.bash("git commit -m x"), undefined);
   assert.deepEqual(await plain.bash("rm -rf build"), { block: true, reason: noUI });
 
   // loop: with a profile or without, the 11th repeat asks
