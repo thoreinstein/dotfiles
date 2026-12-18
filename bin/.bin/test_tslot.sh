@@ -197,6 +197,18 @@ test_exact_name() {
 }
 
 # shellcheck disable=SC2329
+test_dotted_name_live() {
+  # "=next.js [main]" without a trailing colon reads .js as a window, so the
+  # session looks dead and its slot gets handed out again.
+  new "next.js [main]"
+  bash "$TSLOT" assign "next.js [main]"
+  new c
+  bash "$TSLOT" assign c
+  expect "$(slot "next.js [main]")" 1
+  expect "$(slot c)" 2
+}
+
+# shellcheck disable=SC2329
 test_concurrent_assign() {
   local i
   for i in 1 2 3 4 5; do new "c$i"; done

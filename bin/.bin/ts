@@ -207,15 +207,15 @@ build_repo_list() {
 switch_to() {
   local session_name="$1"
   if [[ -z "${TMUX:-}" ]]; then
-    tmux attach-session -t "=$session_name"
+    tmux attach-session -t "=$session_name:"
   else
-    tmux switch-client -t "=$session_name"
+    tmux switch-client -t "=$session_name:"
   fi
 }
 
 has_session() {
   local session_name="$1"
-  tmux has-session -t "=$session_name" 2>/dev/null
+  tmux has-session -t "=$session_name:" 2>/dev/null
 }
 
 # Parse command line arguments

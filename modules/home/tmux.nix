@@ -25,9 +25,9 @@ let
       | ${pkgs.fzf}/bin/fzf --tmux 80%,70% --layout=reverse --prompt='Session > ' \
           --delimiter='\t' --with-nth=1,2 \
           --header 'ctrl-x: kill session' \
-          --bind "ctrl-x:execute-silent(tmux kill-session -t \"=\"{2})+reload($list)" \
+          --bind "ctrl-x:execute-silent(tmux kill-session -t \"=\"{2}:)+reload($list)" \
           --preview 'tmux capture-pane -ep -t "="{2}:' --preview-window=right,60%) || exit 0
-    tmux switch-client -t "=''${session#*''\t}"
+    tmux switch-client -t "=''${session#*''\t}:"
   '';
 in
 {
