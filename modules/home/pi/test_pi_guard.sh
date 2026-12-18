@@ -280,6 +280,13 @@ for (const cmd of [
   "git push \\\n--force",
   "bash -c 'git rebase main'",
   "echo $(git cherry-pick abc)",
+  // nested: a quoted subcommand, and global options that take a separate value
+  "bash -c 'git \"rebase\" main'",
+  "bash -c \"git 'merge' x\"",
+  "bash -c 'git --work-tree /x rebase main'",
+  "bash -c 'git --git-dir /x/.git -C \"/a b\" reset --hard'",
+  "bash -c 'git --namespace n push --force'",
+  "bash -c 'git \"push\" -f'",
 ]) assert.equal(await verdict(cmd), "deny:history", cmd);
 assert.equal(await verdict("git cm x"), "allow");
 for (const cmd of [

@@ -31,6 +31,9 @@ const HEREDOC_DENY = "Denied by pi-guard: heredocs (<<EOF) are never allowed. To
   + "write it to a file and pass `git commit -F <file>` or `gh ... --body-file <file>`. Here-strings (<<<) are fine.";
 // Global git options that take their value as the next token.
 const GIT_OPT_ARG = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
+// git's global options in raw text, for the raw rules: one that takes a separate value (quoted or
+// not) with that value, or any other option.
+const GIT_GLOBALS = String.raw`(?:\s+(?:${[...GIT_OPT_ARG, "--config-env"].join("|")})\s+(?:'[^']*'|"[^"]*"|\S+)|\s+-\S+)*`;
 // The git.nix aliases, expanded so `git cm x -n` is seen as the commit it is.
 const GIT_ALIASES = {
   cm: ["commit"], co: ["checkout"], cb: ["checkout", "-b"], rewrite: ["rebase", "-i"], sync: ["rebase"],
@@ -553,9 +556,10 @@ const RAW_RULES = [
   // `(?![\w-])` keeps merge-base, commit-tree and the like from reading as merge or commit.
   ...[...GIT_ASK].map((s) => [`git-${s}`, `git ${s}`, new RegExp(`\\bgit\\b[\\s\\S]*\\b${s}\\b(?![\\w-])`)]),
   // The subcommand must follow git and its global options, so a commit message that says
-  // "Replace x" or "Merge y" is not taken for one.
-  ["git-history", "git command that changes history", new RegExp(`\\bgit(?:\\s+-[Cc]\\s+\\S+|\\s+-\\S+)*\\s+(${[...GIT_HISTORY].join("|")}|rewrite|sync)\\b(?![\\w-])`)],
-  ["git-history", "git push --force rewrites history", /\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+push\b[^\n;&|]*(\s--force|\s--mirror|\s-[A-Za-z]*f|\s\+\S)/],
+  // "Replace x" or "Merge y" is not taken for one. Options that take a separate value skip it too,
+  // and the subcommand may be quoted.
+  ["git-history", "git command that changes history", new RegExp(`\\bgit${GIT_GLOBALS}\\s+(['"]?)(${[...GIT_HISTORY].join("|")}|rewrite|sync)\\1(?![\\w-])`)],
+  ["git-history", "git push --force rewrites history", new RegExp(`\\bgit${GIT_GLOBALS}\\s+(['"]?)push\\1(?![\\w-])[^\\n;&|]*(\\s--force|\\s--mirror|\\s-[A-Za-z]*f|\\s\\+\\S)`)],
 ];
 
 function isNested(stage, command) {
