@@ -19,8 +19,10 @@ let
   # Each line shows the session's tslot number (alt-<n> in AeroSpace) before its name,
   # tab-separated; {2} is the name. ctrl-x kills the highlighted session and reloads the list.
   sessionPicker = pkgs.writeShellScript "tmux-session-picker" ''
+    # ENVIRON, not awk -v, so quotes and backslashes in the name are taken literally.
     current=$(tmux display-message -p '#S')
-    list="tmux list-sessions -F '#{session_last_attached}''\t#{?@slot,#{@slot}, }''\t#S' | sort -rn | cut -f2- | awk -F'\t' -v c='$current' '\$2 != c'"
+    export current
+    list="tmux list-sessions -F '#{session_last_attached}''\t#{?@slot,#{@slot}, }''\t#S' | sort -rn | cut -f2- | awk -F'\t' '\$2 != ENVIRON[\"current\"]'"
     session=$(eval "$list" \
       | ${pkgs.fzf}/bin/fzf --tmux 80%,70% --layout=reverse --prompt='Session > ' \
           --delimiter='\t' --with-nth=1,2 \
