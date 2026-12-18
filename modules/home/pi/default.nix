@@ -53,7 +53,6 @@ in
       warnings.anthropicExtraUsage = true;
 
 
-      # rose-pine-dawn above depends on the pi-rose-pine entry here.
       packages = [
         "git:github.com/apmantza/pi-lens"
         "git:github.com/ibragim-bad/evals-from-sessions"

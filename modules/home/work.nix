@@ -162,7 +162,7 @@ in
     enable = true;
     config = {
       ProgramArguments = [ "${homeDirectory}/go/bin/wb" "factory" "doctor" ];
-      # terminal-notifier is homebrew, tmux and wb are nix/go; none is on launchd's default PATH
+      # terminal-notifier and tmux are nix, wb is go; none is on launchd's default PATH
       EnvironmentVariables.PATH = "/opt/homebrew/bin:/etc/profiles/per-user/${username}/bin:${homeDirectory}/go/bin:/usr/bin:/bin";
       StartInterval = 300;
       RunAtLoad = true;
