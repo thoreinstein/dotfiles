@@ -23,9 +23,9 @@ build:
 	darwin-rebuild build --flake '.#$(HOST)'
 
 build-all:
-	darwin-rebuild build --flake '.#Jims-Mac-mini'
-	darwin-rebuild build --flake '.#mac-1QFL40HG'
-	darwin-rebuild build --flake '.#Jims-MacBook-Air'
+	for h in $$(nix eval --raw .#darwinConfigurations --apply 'cs: toString (builtins.attrNames cs)'); do \
+		darwin-rebuild build --flake ".#$$h" || exit 1; \
+	done
 
 check:
 	nix flake check

@@ -18,8 +18,12 @@ else
   JQ=(nix shell nixpkgs#jq -c jq)
 fi
 
-for h in "Jims-Mac-mini:myers" "mac-1QFL40HG:jimmyers" "Jims-MacBook-Air:myers"; do
-  IFS=: read -r host user <<<"$h"
+# Every host in flake.nix's hosts table, as host:user.
+# shellcheck disable=SC2016  # ${...} is Nix interpolation, not shell
+hosts=$(nix eval --raw .#darwinConfigurations --apply \
+  'cs: builtins.concatStringsSep "\n" (builtins.attrValues (builtins.mapAttrs (h: c: "${h}:${c.config.system.primaryUser}") cs))')
+
+while IFS=: read -r host user; do
   mkdir -p "tests/pi/$host"
   for a in settings models; do
     nix eval --json ".#darwinConfigurations.$host.config.home-manager.users.$user.programs.pi-coding-agent.$a" |
@@ -29,4 +33,4 @@ for h in "Jims-Mac-mini:myers" "mac-1QFL40HG:jimmyers" "Jims-MacBook-Air:myers";
   cp "$(nix eval --raw ".#darwinConfigurations.$host.config.home-manager.users.$user.home.file.\"$dir/AGENTS.md\".source")" \
     "tests/pi/$host/AGENTS.md"
   chmod 644 "tests/pi/$host/AGENTS.md"
-done
+done <<<"$hosts"

@@ -54,7 +54,11 @@ Work machines also import `modules/home/work.nix`. That adds `gcloud auth login`
 | `mac-1QFL40HG` | `jimmyers` | MacBook |
 | `Jims-MacBook-Air` | `myers` | MacBook Air |
 
-Adding a new host: add it to the `hosts` table in `flake.nix` and create `hosts/<hostname>.nix`. System-level (nix-darwin) config for one host goes in `hosts/darwin/<hostname>.nix`, which the flake picks up when it exists.
+Adding a new host:
+
+1. Add it to the `hosts` table in `flake.nix` and create `hosts/<hostname>.nix`. System-level (nix-darwin) config for one host goes in `hosts/darwin/<hostname>.nix`, which the flake picks up when it exists.
+2. Run `make golden` to create its pi goldens in `tests/pi/<hostname>/`. Until they exist, `make check` fails.
+3. On the new Mac, generate its sops key with `age-keygen -o ~/.config/sops/age/keys.txt`. Add the public key to `.sops.yaml`, then run `sops updatekeys sops/secrets.yaml` on a Mac that can already decrypt. Without this, the new host can't decrypt the shared secrets.
 
 ## What's Included
 
