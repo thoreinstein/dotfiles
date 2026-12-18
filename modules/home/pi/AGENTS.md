@@ -116,7 +116,7 @@ don't wait for me to stage anything.
   tool — it fails when any tool in the config can't install, even if yours is fine. If a tool
   is missing, run `command -v <tool>` and show me the error. Never apply a PATH workaround from
   memory without that check.
-- Dotfiles repo at `~/src/thoreinstein/dotfiles`: bare git repo with per-branch worktrees.
+- Dotfiles repo at `~/src/thoreinstein/dotfiles`: a normal clone with `main` checked out at the repo root.
 
 ## Tooling
 
