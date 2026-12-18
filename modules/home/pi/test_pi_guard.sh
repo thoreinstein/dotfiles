@@ -643,10 +643,11 @@ assert.equal(nextState("normal", { type: "input", text: "hi" }), "normal");
 
 // A guard with every hook a session uses, and a ctx whose confirm answers come from a queue.
 function session(id, { branch = [], hasUI = true } = {}) {
-  const s = { h: {}, cmds: {}, branch, answers: [], picks: [], asked: 0, prompts: [], status: undefined, notes: [] };
+  const s = { h: {}, cmds: {}, branch, answers: [], picks: [], asked: 0, prompts: [], status: undefined, notes: [], sent: [] };
   guard({
     on: (event, fn) => { s.h[event] = fn; },
     registerCommand: (name, opts) => { s.cmds[name] = opts; },
+    sendMessage: (message, opts) => { s.sent.push([message, opts]); },
     appendEntry: (customType, data) => branch.push({ type: "custom", customType, data }),
     events: { on: (event, fn) => { if (event === "pi-mcp-adapter:tool-approval-request") s.approval = fn; } },
   });
@@ -820,6 +821,12 @@ console.log("pi-guard freeze after denial: ok");
   assert.match(reloaded.notes.at(-1), /stopped/);
   await reloaded.cmds.guard.handler("resume", reloaded.ctx);
   assert.equal(await reloaded.bash("ls"), undefined);
+  // resume after a stop starts the next turn once; a resume with nothing to clear sends nothing
+  assert.equal(reloaded.sent.length, 1);
+  assert.match(reloaded.sent[0][0].content, /guard resume/);
+  assert.deepEqual(reloaded.sent[0][1], { triggerTurn: true, deliverAs: "followUp" });
+  await reloaded.cmds.guard.handler("resume", reloaded.ctx);
+  assert.equal(reloaded.sent.length, 1);
   assert.equal(reloaded.status, undefined);
   assert.equal(branch.filter((e) => e.customType === "pi-guard-state").at(-1).data.state, "normal");
 

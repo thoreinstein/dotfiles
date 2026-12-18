@@ -989,6 +989,7 @@ export default function (pi: ExtensionAPI) {
   }
   const STOPPED = "Blocked by pi-guard: the user said stop. Make no tool calls at all, reads and memory writes included, "
     + "until the user runs /guard resume. Reply in text only.";
+  const RESUMED = "The user ran /guard resume: tool calls are allowed again. Carry on with the user's last message.";
   const FROZEN = "Denied by pi-guard: the user said no to the last request. Do not retry it or try another way; "
     + "wait for the user's next message.";
 
@@ -1065,10 +1066,16 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand?.("guard", {
-    description: "pi-guard state: /guard status, /guard resume (clears a stop or freeze)",
+    description: "pi-guard state: /guard status, /guard resume (clears a stop or freeze; after a stop, carries on)",
     handler: async (args, ctx) => {
       const sid = ctx.sessionManager.getSessionId();
-      if (String(args ?? "").trim() === "resume") setState(sid, nextState(stateOf(sid), { type: "resume" }), ctx);
+      if (String(args ?? "").trim() === "resume") {
+        const wasStopped = stateOf(sid) === "stopped";
+        setState(sid, nextState(stateOf(sid), { type: "resume" }), ctx);
+        // The stopped turn ended in text only; start the next one so the user needn't resend.
+        // An extension message skips the input handler, so it can't set the stop again.
+        if (wasStopped) pi.sendMessage?.({ customType: "pi-guard", content: RESUMED, display: true }, { triggerTurn: true, deliverAs: "followUp" });
+      }
       if (ctx.hasUI) ctx.ui.notify(`pi-guard: ${stateOf(sid)}`, "info");
     },
   });
