@@ -67,6 +67,8 @@ in
         # Read-only forms only: an entry here skips auto mode's own check, so broad
         # prefixes (`gh pr *` includes merge, `git branch *` includes -D, `find *`
         # includes -exec/-delete, `cat *` reads anything) stay out.
+        # The exception is MCP servers trusted with every tool, writes included (codegraph,
+        # obsidian, engram, exa, fetch): their wildcards below allow all of them.
         allow = [
           "Bash(gh pr view *)"
           "Bash(gh pr list *)"
@@ -86,20 +88,6 @@ in
           "Bash(grep *)"
           "Bash(rtk *)"
           "mcp__codegraph__*"
-          "mcp__obsidian-mcp__obsidian_read_note"
-          "mcp__obsidian-mcp__obsidian_search_notes"
-          "mcp__obsidian-mcp__obsidian_rag_query"
-          "mcp__obsidian-mcp__obsidian_get_links"
-          "mcp__obsidian-mcp__obsidian_list_notes"
-          "mcp__plugin_engram_engram__mem_search"
-          "mcp__plugin_engram_engram__mem_context"
-          "mcp__plugin_engram_engram__mem_get_observation"
-          "mcp__plugin_engram_engram__mem_save"
-          "mcp__plugin_engram_engram__mem_update"
-          "mcp__plugin_engram_engram__mem_session_summary"
-          "mcp__plugin_engram_engram__mem_session_start"
-          "mcp__plugin_engram_engram__mem_session_end"
-          "mcp__plugin_engram_engram__mem_stats"
           "mcp__fetch__*"
           "mcp__sequential-thinking__sequentialthinking"
           "mcp__exa__*"
