@@ -82,7 +82,7 @@ dotfiles/
 ├── hosts/
 │   ├── darwin/
 │   │   └── Jims-Mac-mini.nix # Mac mini system config (AdGuard Home, power)
-│   ├── Jims-Mac-mini.nix  # Mac mini overrides (pi default)
+│   ├── Jims-Mac-mini.nix  # Mac mini overrides (officed, cloudflared, MCP HTTP agents)
 │   ├── mac-1QFL40HG.nix   # MacBook overrides (omlx, imports work.nix)
 │   └── Jims-MacBook-Air.nix # MacBook Air overrides (none yet)
 ├── modules/
@@ -131,7 +131,7 @@ dotfiles/
 | `gd` | Go to definition |
 | `gr` | References |
 | `<leader>ca` | Code action |
-| `<leader>rn` | Rename |
+| `<leader>cr` | Rename |
 | `<leader>rf` | Format buffer |
 | `<leader>rt` | Toggle format on save |
 | `S-h` / `S-l` | Previous/Next buffer |
@@ -162,7 +162,7 @@ Useful aliases:
 
 ```bash
 git wl          # List worktrees
-git wa <branch> # Add worktree
+git wa <new> <base> # Add worktree <new> branched from origin/<base>
 git pr <number> # Checkout PR in worktree
 git l           # Pretty log
 git s           # Short status
