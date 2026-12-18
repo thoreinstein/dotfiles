@@ -36,7 +36,7 @@ Verification loop for any change: `make check` → `make build` → `make switch
 
 - **Formatter is `nixpkgs-fmt`** (set in `flake.nix` `formatter`). Don't swap for alejandra/nixfmt.
 - **Pre-commit hooks** run via `nix flake check`: `nixpkgs-fmt`, `statix`, `deadnix`, and `shellcheck`. CI (`.github/workflows/check.yml`) runs `nix flake check --all-systems` on `ubuntu-latest` on PR to `main`/`nix`: despite the flag, nix only builds checks for the runner's own platform, so the linux checks (`pre-commit-check`, `script-tests`, `pi-guard-tests`) build and run there while the darwin-only `pi-config` golden check is never built (see `tests/pi/README.md`).
-- **direnv**: `.envrc` uses `use flake` — entering the repo loads the devShell (deadnix, nixpkgs-fmt, prettier, shellcheck, statix).
+- **direnv**: `.envrc` is globally gitignored, so it isn't in the repo; a local one with `use flake` (or `nix develop`) loads the devShell (deadnix, jq, nixpkgs-fmt, prettier, shellcheck, statix).
 - **Two usernames**: `myers` on Mac mini, `jimmyers` on MacBook. Any path like `/Users/<user>` must respect the active host.
 - **Git identity** lives in `~/.gitconfig.local` (untracked); GPG signing is enabled in `git.nix`.
 - **Indent**: 2 spaces everywhere (`.editorconfig`). Lua uses `stylua.toml` (120-char, double quotes, spaces).
