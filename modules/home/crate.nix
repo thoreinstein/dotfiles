@@ -7,4 +7,7 @@
   home.packages = [ inputs.crate.packages.${pkgs.stdenv.hostPlatform.system}.default ];
 
   sops.secrets.crate_qs_token.path = "${config.xdg.configHome}/crate/qs-token";
+  # Gemini API key (billed AI Studio project): crate lets Gemini choose its
+  # picks when this file exists.
+  sops.secrets.crate_gemini_key.path = "${config.xdg.configHome}/crate/gemini-key";
 }
