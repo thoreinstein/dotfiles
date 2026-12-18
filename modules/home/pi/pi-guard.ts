@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const LOG = join(homedir(), ".pi", "agent", "guard-log.jsonl");
-const LOOP_LIMIT = 3;
+const LOOP_LIMIT = 10;
 export const FACTORY_LOOP_LIMIT = 10;
 
 // Git subcommands that need a yes: commit, push, rebase, reset, plus everything else that
@@ -554,6 +554,52 @@ function isNested(stage, command) {
   const bin = base((strip(stage)[0] ?? ""));
   return NESTED.test(command) || WRAPPERS.has(base(raw0)) || WRAPPERS.has(bin)
     || (bin === "find" && rest.some((a) => /^-(exec|execdir|ok|okdir|delete)$/.test(a)));
+}
+
+// ---- Read-only commands ----
+// A run of these never trips the loop rule: 98% of loop prompts were approved, and over half were
+// searches and reads. Families are as family() names them.
+const READ_ONLY = new Set([
+  "cat", "head", "tail", "wc", "ls", "grep", "egrep", "fgrep", "rg", "jq", "yq", "sort", "uniq", "cut",
+  "tr", "diff", "echo", "printf", "pwd", "file", "stat", "which", "tree", "column", "basename", "dirname",
+  "realpath", "readlink", "date",
+  "git status", "git show", "git diff", "git log", "git blame", "git grep", "git ls-files", "git rev-parse",
+  "git cat-file", "git describe", "git shortlog", "git merge-base",
+]);
+// Families read-only only for some subcommands or without some flags: (args, positional args).
+const READ_ONLY_IF = {
+  sed: (a) => !a.some((x) => /^(-[a-zA-Z]*i|--in-place)/.test(x)),
+  find: (a) => !a.some((x) => /^-(exec|execdir|ok|okdir|delete|fprint\w*|fls)$/.test(x)),
+  "kubectl get": (a) => !a.some((x) => /secret/i.test(x)),
+  "kubectl describe": (a) => !a.some((x) => /secret/i.test(x)),
+  "kubectl logs": () => true,
+  "gcloud logging": (a, p) => p[1] === "read",
+  "gh pr": (a, p) => ["view", "list", "diff", "checks", "status"].includes(p[1]),
+  "gh run": (a, p) => ["view", "list", "watch"].includes(p[1]),
+  "gh issue": (a, p) => ["view", "list", "status"].includes(p[1]),
+};
+// An output redirect writes a file; only /dev/null and another descriptor are reads.
+function writesFile(tokens) {
+  return tokens.some((t, i) => {
+    const m = /^(\d*|&)>>?(.*)$/.exec(t);
+    if (!m) return false;
+    const target = m[2] || tokens[i + 1] || "";
+    return target !== "/dev/null" && !/^&\d$/.test(target);
+  });
+}
+// True when every stage of the command only reads. Nested or unparseable commands never are.
+export function readOnly(command) {
+  // parse() reads the `&` of `2>&1` as a separator; a descriptor copy never writes a file.
+  command = String(command).replace(/\d*>&\d/g, "");
+  const parsed = parse(command);
+  if (parsed.unsafe || NESTED.test(dropSingleQuoted(command))) return false;
+  return parsed.flat().every((stage) => {
+    if (writesFile(stage)) return false;
+    const t = strip(stage);
+    if (!t.length || NOISE.has(base(t[0]))) return true;
+    const fam = family(stage), args = t.slice(1);
+    return READ_ONLY.has(fam) || (READ_ONLY_IF[fam]?.(args, args.filter((a) => !a.startsWith("-"))) ?? false);
+  });
 }
 
 // Direct HTTP calls to APIs that have an MCP server, so the agent uses the tools instead.
@@ -1136,7 +1182,7 @@ export default function (pi: ExtensionAPI) {
       run.cmds = [...run.cmds, command.replace(/\s+/g, " ").trim().slice(0, 200)].slice(-(loopLimit + 1));
       runs.set(sid, run);
     }
-    const looping = first && run.count > loopLimit;
+    const looping = first && run.count > loopLimit && !readOnly(command);
     if (looping) {
       hits.push(["loop", `"${first}" ran ${run.count - 1} times in a row since your last message:\n`
         + run.cmds.slice(0, -1).map((c) => `  ${c}`).join("\n")]);

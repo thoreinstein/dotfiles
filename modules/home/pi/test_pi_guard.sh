@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { default: guard, CODEGRAPH_NUDGE, MCP_POLICY, agentMessage, bypassReason, check, codeSearch, commandFamily, ghGrant, indexedRepo, mcpBypass, mcpPolicy, unansweredQuestion } = await import(pathToFileURL(resolve(process.argv[2])).href);
+const { default: guard, CODEGRAPH_NUDGE, MCP_POLICY, agentMessage, bypassReason, check, codeSearch, commandFamily, ghGrant, indexedRepo, mcpBypass, mcpPolicy, readOnly, unansweredQuestion } = await import(pathToFileURL(resolve(process.argv[2])).href);
 
 const call = (id) => ({ type: "toolCall", id, name: "bash", arguments: {} });
 const reply = (...content) => ({ type: "message", message: { role: "assistant", content } });
@@ -855,16 +855,32 @@ console.log("pi-guard stop: ok");
 // the loop prompt shows the repeated commands, and any message starts a new window
 {
   const s = session("st-loop");
-  for (const c of ["git status", "git status -sb", "git status --short"]) assert.equal(await s.bash(c), undefined);
-  await s.bash("git status -uall");
+  for (let i = 1; i <= 10; i++) assert.equal(await s.bash(`npm test -- t${i}`), undefined);
+  await s.bash("npm test -- t11");
   assert.equal(s.asked, 1);
-  assert.match(s.prompts[0], /git status -sb/);
-  assert.match(s.prompts[0], /git status --short/);
+  assert.match(s.prompts[0], /npm test -- t2/);
+  assert.match(s.prompts[0], /npm test -- t10/);
   const t = session("st-loop2");
-  for (const c of ["git status", "git status", "git status"]) await t.bash(c);
+  for (let i = 1; i <= 10; i++) await t.bash("npm test");
   await t.say("keep looking");
-  await t.bash("git status");
+  await t.bash("npm test");
   assert.equal(t.asked, 0);
+}
+// read-only runs never trip the loop rule; a write, a redirect or a Secret read still does
+{
+  const s = session("st-loop-ro");
+  const reads = ["grep -rn foo src | head -3", "git log --oneline -5 2>/dev/null", "rg -n x . 2>&1 | wc -l",
+    "cd /tmp && sed -n 1,20p a.tf", "kubectl get pods -n x", "gh pr view 12 --json state", "gcloud logging read 'x' --limit 5"];
+  for (let i = 0; i < 25; i++) assert.equal(await s.bash(reads[i % reads.length]), undefined);
+  for (let i = 0; i < 25; i++) await s.bash(`grep -rn x${i} src`);
+  assert.equal(s.asked, 0, "25 greps in a row");
+  for (const c of ["grep x a > out.txt", "sed -i s/a/b/ f", "kubectl get secret tok -o json", "find . -delete",
+    "gh pr create", "grep $(cat f) a", "echo hi | tee f", "gcloud logging write x y", "awk 1 f"])
+    assert.equal(readOnly(c), false, c);
+  for (const c of reads) assert.equal(readOnly(c), true, c);
+  const w = session("st-loop-secret");
+  for (let i = 1; i <= 11; i++) await w.bash("kubectl get secret tok -o json");
+  assert.equal(w.asked, 1, "the 11th Secret read asks");
 }
 // every record carries a fingerprint of the command and directory
 {
@@ -1230,13 +1246,13 @@ assert.deepEqual(factoryProfile({ WB_FACTORY: "1", WB_WORKTREE: "/w", WB_BRANCH:
   assert.deepEqual(await plain.bash("git commit -m x"), { block: true, reason: noUI });
   assert.deepEqual(await plain.bash("rm -rf build"), { block: true, reason: noUI });
 
-  // loop: with a profile the 11th repeat asks, without one the 4th
+  // loop: with a profile or without, the 11th repeat asks
   const loop = withFactory("factory-loop");
-  for (let i = 1; i <= 10; i++) assert.equal(await loop.bash("git status"), undefined, `repeat ${i}`);
-  assert.deepEqual(await loop.bash("git status"), { block: true, reason: noUI });
+  for (let i = 1; i <= 10; i++) assert.equal(await loop.bash("npm test"), undefined, `repeat ${i}`);
+  assert.deepEqual(await loop.bash("npm test"), { block: true, reason: noUI });
   const plainLoop = session("plain-loop", { hasUI: false });
-  for (let i = 1; i <= 3; i++) assert.equal(await plainLoop.bash("git status"), undefined, `repeat ${i}`);
-  assert.deepEqual(await plainLoop.bash("git status"), { block: true, reason: noUI });
+  for (let i = 1; i <= 10; i++) assert.equal(await plainLoop.bash("npm test"), undefined, `repeat ${i}`);
+  assert.deepEqual(await plainLoop.bash("npm test"), { block: true, reason: noUI });
 
   fsm.rmSync(wt, { recursive: true });
   fsm.rmSync(outside, { recursive: true });
