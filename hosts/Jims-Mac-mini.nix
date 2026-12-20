@@ -29,19 +29,6 @@ let
       grocy-mcp --transport http --port 9941 --public-host grocy-mcp.myerslabs.dev --no-auth
   '';
 
-  # Kroger MCP over Streamable HTTP for the claude.ai connector. Loopback only; the
-  # tunnel publishes it as kroger-mcp.myerslabs.dev behind the MCP portal
-  # (myerslabs_iac); an edge WAF rule requires the portal's upstream token. Same env
-  # as the stdio wrapper in modules/home/mcp.nix, so both share one token and cart.
-  krogerMcpHttp = pkgs.writeShellScript "kroger-mcp-http" ''
-    KROGER_CLIENT_SECRET=$(cat ${config.sops.secrets.kroger_client_secret.path})
-    export KROGER_CLIENT_SECRET
-    export KROGER_CLIENT_ID=personalmcpserver-bbcj1nxg
-    export KROGER_REDIRECT_URI=http://localhost:8000/callback
-    export KROGER_USER_ZIP_CODE=41075
-    exec ${pkgs.uv}/bin/uvx kroger-mcp --transport streamable-http --host 127.0.0.1 --port 9950
-  '';
-
   # Obsidian vault MCP over Streamable HTTP for the claude.ai connector. obsidian-mcp only
   # speaks stdio, so mcp-proxy bridges it. Same pinned package as the stdio clients
   # (modules/home/mcp.json) and the same vault root (~/.config/obsidian-mcp/config.json).
@@ -60,7 +47,6 @@ in
 
   # Read by the MCP HTTP wrappers above.
   sops.secrets = {
-    kroger_client_secret = { };
     mealie_token = { };
   };
 
@@ -102,7 +88,7 @@ in
 
     # Cloudflare tunnel "mealie": recipes.myerslabs.dev -> Mealie on :9925 (Mealie's
     # own login, no Access) and recipes-mcp.myerslabs.dev -> mealie-mcp on :9930
-    # plus the grocy, kroger, office and obsidian MCP hostnames, all behind the MCP portal
+    # plus the grocy, office and obsidian MCP hostnames, all behind the MCP portal
     # (myerslabs_iac; an edge WAF rule requires its upstream token). A login agent, not a boot daemon: FileVault means nothing
     # runs before login anyway, and Mealie's Docker Desktop only starts at login.
     # ~/.cloudflared holds config.yml, the tunnel credentials JSON and cert.pem
@@ -174,19 +160,6 @@ in
         ThrottleInterval = 30;
         StandardOutPath = "${homeDirectory}/Library/Logs/officemcp-http.log";
         StandardErrorPath = "${homeDirectory}/Library/Logs/officemcp-http.log";
-      };
-    };
-
-    kroger-mcp-http = {
-      enable = true;
-      config = {
-        Label = "com.thoreinstein.kroger-mcp-http";
-        ProgramArguments = [ "${krogerMcpHttp}" ];
-        RunAtLoad = true;
-        KeepAlive = true;
-        ThrottleInterval = 30;
-        StandardOutPath = "${homeDirectory}/Library/Logs/kroger-mcp-http.log";
-        StandardErrorPath = "${homeDirectory}/Library/Logs/kroger-mcp-http.log";
       };
     };
 
