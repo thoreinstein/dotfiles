@@ -24,6 +24,9 @@ adc="$gcloud_dir/application_default_credentials.json"
 cache_dir="$gcloud_dir/adc"
 
 current=$(gcloud config get-value account 2>/dev/null || true)
+# The configuration the account is set on: CLOUDSDK_ACTIVE_CONFIG_NAME (set per worktree) or
+# the global active one, so a switch in one shell may not reach the others.
+config=$(gcloud config configurations list --filter=is_active:true --format='value(name)' 2>/dev/null || true)
 
 account=$(
   gcloud auth list --format='value(account)' |
@@ -58,4 +61,4 @@ if [[ "$adc_ok" == false ]]; then
   chmod 600 "$cached"
 fi
 
-echo "gcloud account: $account (user credentials and ADC ready)"
+echo "gcloud account: $account on config ${config:-unknown} (user credentials and ADC ready)"
