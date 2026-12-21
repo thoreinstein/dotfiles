@@ -3,7 +3,7 @@ _:
   programs.starship = {
     enable = true;
     settings = {
-      format = "$directory$git_branch$git_status$custom$fill$cmd_duration$line_break$character";
+      format = "$directory$git_branch$git_status$custom$gcloud$fill$cmd_duration$line_break$character";
       right_format = "$hostname";
 
       character = {
@@ -57,7 +57,13 @@ _:
         format = "[$user]($style_user)@";
       };
 
-      gcloud.disabled = true;
+      # Account gauth set on the active gcloud config; shows nothing without one.
+      gcloud = {
+        symbol = "󱇶 ";
+        style = "bold blue";
+        format = "[$symbol$account(@$domain)]($style) ";
+      };
+
       ruby.disabled = true;
       golang.disabled = true;
       terraform.disabled = true;
