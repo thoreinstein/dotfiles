@@ -54,6 +54,7 @@
 
   users.users.${username} = {
     isNormalUser = true;
+    uid = 1000; # owns the files on /mnt/data
     home = homeDirectory;
     shell = pkgs.zsh;
     extraGroups = [ "gamemode" "networkmanager" "wheel" ];

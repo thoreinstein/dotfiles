@@ -29,7 +29,7 @@ Verification loop for any change: `make check` → `make build` → `make switch
 - `modules/home/work.nix` — everything work-only (Polaris, work MCP servers and plugins, gcloud, k9s, gauth). Personal config goes in shared modules; work config goes here, with no host flags.
 - `hosts/<hostname>.nix` — per-host home-manager overrides. `mac-1QFL40HG.nix` carries `omlx` and imports `work.nix`.
 - `hosts/darwin/<hostname>.nix` — optional per-host nix-darwin config, imported by `mkDarwinHost` when present. `Jims-Mac-mini.nix` enables AdGuard Home (`modules/darwin/adguardhome.nix`, a launchd root daemon; web password hash from the sops secret `adguard_password_hash`) and never-sleep power settings.
-- `hosts/nixos/chicago.nix` — the gaming PC's NixOS config: Plasma on Wayland, Steam, and a `cinnamon` specialisation (Cinnamon on X11) as a second boot entry. `chicago-hardware.nix` is a placeholder until the real hardware config replaces it.
+- `hosts/nixos/chicago.nix` — the gaming PC's NixOS config: Plasma on Wayland, Steam, and a `cinnamon` specialisation (Cinnamon on X11) as a second boot entry. `chicago-hardware.nix` has its disks, boot loader and CPU settings.
 - `bin/` — custom scripts (`ts`, `ghclone`) wired in via `modules/home/bin.nix`.
 - `tests/` — golden files asserted by `flake.checks`, e.g. `tests/pi/` for
   `checks.aarch64-darwin.pi-config`. Enforced by local `make check` and the macOS CI job; see each

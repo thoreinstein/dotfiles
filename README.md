@@ -53,12 +53,70 @@ Work machines also import `modules/home/work.nix`. That adds `gcloud auth login`
 | `Jims-Mac-mini` | `myers` | Mac mini |
 | `mac-1QFL40HG` | `jimmyers` | MacBook |
 | `Jims-MacBook-Air` | `myers` | MacBook Air |
+| `chicago` | `myers` | Gaming PC (NixOS) |
 
 Adding a new host:
 
 1. Add it to the `hosts` table in `flake.nix` and create `hosts/<hostname>.nix`. System-level (nix-darwin) config for one host goes in `hosts/darwin/<hostname>.nix`, which the flake picks up when it exists.
 2. Run `make golden` to create its pi goldens in `tests/pi/<hostname>/`. Until they exist, `make check` fails.
 3. On the new Mac, generate its sops key with `age-keygen -o ~/.config/sops/age/keys.txt`. Add the public key to `.sops.yaml`, then run `sops updatekeys sops/secrets.yaml` on a Mac that can already decrypt. Without this, the new host can't decrypt the shared secrets.
+
+## Install chicago
+
+This erases the 1TB Samsung 980 PRO. The 2TB WD (`/mnt/data`) is never touched; don't mount it during the install.
+
+Turn off Secure Boot, then boot a current NixOS unstable installer USB in UEFI mode and get online. In a terminal:
+
+1. Become root and find the Samsung. NVMe numbers can change between boots, so go by model, and stop unless this shows one 931.5G Samsung:
+
+   ```bash
+   sudo -i
+   DISK=$(lsblk -dnpo NAME,MODEL | awk '/980 PRO/ {print $1}')
+   lsblk -o NAME,SIZE,MODEL,LABEL "$DISK"
+   ```
+
+2. Erase and format it. **This can't be undone:**
+
+   ```bash
+   sgdisk --zap-all "$DISK"
+   sgdisk -n1:0:+2G -t1:ef00 -n2:0:0 -t2:8300 "$DISK"
+   partprobe "$DISK" && udevadm settle
+   mkfs.fat -F 32 -n NIXBOOT "${DISK}p1"
+   mkfs.ext4 -L nixos "${DISK}p2"
+   udevadm settle
+   ```
+
+3. Mount it:
+
+   ```bash
+   mount /dev/disk/by-label/nixos /mnt
+   mkdir /mnt/boot
+   mount -o umask=0077 /dev/disk/by-label/NIXBOOT /mnt/boot
+   ```
+
+4. Install. The installer can't reach the private repos, so this uses the CI stubs for them. It asks for a root password at the end:
+
+   ```bash
+   git clone https://github.com/thoreinstein/dotfiles /root/dotfiles
+   cd /root/dotfiles
+   nixos-install --flake .#chicago \
+     --override-input crate "path:$PWD/tests/stubs/private" \
+     --override-input office-daemon "path:$PWD/tests/stubs/private"
+   ```
+
+5. Set your password, or you can't log in. Then reboot:
+
+   ```bash
+   nixos-enter --root /mnt -c 'passwd myers'
+   reboot
+   ```
+
+After the first boot:
+
+6. Get GitHub SSH access working, clone this repo, and add the host's sops key (step 3 under Hosts). Do this before the next switch, which fails without the key.
+7. Switch to the real private packages: `nixos-rebuild switch --sudo --flake .#chicago`.
+
+The boot menu has a second entry, `cinnamon`, for games that won't run under Plasma's Wayland session.
 
 ## What's Included
 
