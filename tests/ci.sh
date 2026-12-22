@@ -13,11 +13,11 @@ stubs=(
 )
 
 if [[ "$(uname)" != Darwin ]]; then
-  "${nix[@]}" flake check --all-systems --print-build-logs "${stubs[@]}"
+  "${nix[@]}" flake check --all-systems --keep-going --print-build-logs "${stubs[@]}"
   exit
 fi
 
-"${nix[@]}" flake check --print-build-logs "${stubs[@]}"
+"${nix[@]}" flake check --keep-going --print-build-logs "${stubs[@]}"
 
 names=$("${nix[@]}" eval --raw .#darwinConfigurations "${stubs[@]}" \
   --apply 'cs: toString (builtins.attrNames cs)')
@@ -25,4 +25,4 @@ targets=()
 for host in $names; do
   targets+=(".#darwinConfigurations.$host.system")
 done
-"${nix[@]}" build --no-link --print-build-logs "${stubs[@]}" "${targets[@]}"
+"${nix[@]}" build --no-link --keep-going --print-build-logs "${stubs[@]}" "${targets[@]}"
