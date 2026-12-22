@@ -30,13 +30,13 @@ Verification loop for any change: `make check` → `make build` → `make switch
 - `hosts/darwin/<hostname>.nix` — optional per-host nix-darwin config, imported by `mkDarwinHost` when present. `Jims-Mac-mini.nix` enables AdGuard Home (`modules/darwin/adguardhome.nix`, a launchd root daemon; web password hash from the sops secret `adguard_password_hash`) and never-sleep power settings.
 - `bin/` — custom scripts (`ts`, `ghclone`) wired in via `modules/home/bin.nix`.
 - `tests/` — golden files asserted by `flake.checks`, e.g. `tests/pi/` for
-  `checks.aarch64-darwin.pi-config`. Enforced by local `make check`; see each subdirectory's
-  README for what it covers and how CI relates to it.
+  `checks.aarch64-darwin.pi-config`. Enforced by local `make check` and the macOS CI job; see each
+  subdirectory's README for what it covers.
 
 ## Conventions & Gotchas
 
 - **Formatter is `nixpkgs-fmt`** (set in `flake.nix` `formatter`). Don't swap for alejandra/nixfmt.
-- **Pre-commit hooks** run via `nix flake check`: `nixpkgs-fmt`, `statix`, `deadnix`, and `shellcheck`. CI (`.github/workflows/check.yml`) runs `nix flake check --all-systems` on `ubuntu-latest` on every pull request and on push to `main`: despite the flag, nix only builds checks for the runner's own platform, so the linux checks (`pre-commit-check`, `script-tests`, `pi-guard-tests`) build and run there while the darwin-only `pi-config` golden check is never built (see `tests/pi/README.md`).
+- **Pre-commit hooks** run via `nix flake check`: `nixpkgs-fmt`, `statix`, `deadnix`, `shellcheck`, and `actionlint`. CI (`.github/workflows/check.yml`) runs `tests/ci.sh` on every pull request and on push to `main`, once on Linux and once on macOS. Linux runs the checks for `x86_64-linux`, including `home-linux`, which builds `modules/home` as a Linux home. macOS runs the `aarch64-darwin` checks, `pi-config` included, and builds every host. CI can't fetch the private inputs (`crate`, `office-daemon`), so it swaps in `tests/stubs/private`: a new package used from either one needs a stub there.
 - **direnv**: `.envrc` is globally gitignored, so it isn't in the repo; a local one with `use flake` (or `nix develop`) loads the devShell (deadnix, jq, nixpkgs-fmt, prettier, shellcheck, statix).
 - **Two usernames**: `myers` on Mac mini, `jimmyers` on MacBook. Any path like `/Users/<user>` must respect the active host.
 - **Git identity** lives in `~/.gitconfig.local` (untracked); GPG signing is enabled in `git.nix`.
