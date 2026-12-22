@@ -106,7 +106,14 @@ test_sticky_across_restart() {
   new b
   bash "$TSLOT" assign a
   bash "$TSLOT" assign b
+  local pid
+  pid=$(tmux display-message -p '#{pid}')
   tmux kill-server
+  # kill-server returns before the server exits; a new session can still reach the dying one.
+  for _ in {1..100}; do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
+  done
   new b
   bash "$TSLOT" assign b
   new a
