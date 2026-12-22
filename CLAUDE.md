@@ -23,6 +23,7 @@ Verification loop for any change: `make check` → `make build` → `make switch
 - `flake.nix` — single entry point. `hosts` table feeds `mkDarwinHost` and the `pi-config` check; three hosts today (`Jims-Mac-mini` / user `myers`, `mac-1QFL40HG` / user `jimmyers`, `Jims-MacBook-Air` / user `myers`), all `aarch64-darwin`.
 - `modules/darwin/` — shared system config (users, fonts, nix settings, `homebrew.nix`, macOS defaults in `system.nix`).
 - `modules/home/` — shared home-manager config (zsh, tmux, git, starship, ghostty, CLI tools, `bin.nix`).
+- `modules/home/darwin.nix` — Mac-only home config (Raycast, launchd agents, Homebrew paths, pinentry_mac), imported by `mkDarwinHost`. Keep `modules/home/default.nix` and its imports portable: they must evaluate on Linux.
 - `modules/home/nixvim/` — Neovim config split across 16 submodules (lsp, completion, formatting, treesitter, keymaps, ui, …). Add Neovim features here, not in a monolith.
 - `modules/home/work.nix` — everything work-only (Polaris, work MCP servers and plugins, gcloud, k9s, gauth). Personal config goes in shared modules; work config goes here, with no host flags.
 - `hosts/<hostname>.nix` — per-host home-manager overrides. `mac-1QFL40HG.nix` carries `omlx` and imports `work.nix`.

@@ -2,7 +2,6 @@
 {
   programs.ghostty = {
     enable = true;
-    package = null;
     enableZshIntegration = true;
     settings = {
       font-family = "JetBrains Mono Nerd Font";

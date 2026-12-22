@@ -32,13 +32,6 @@ in
         command = "${userBin}/npx";
         env.PATH = "${userBin}:/usr/bin:/bin";
       };
-      # Installed via Homebrew (modules/darwin/homebrew.nix), which isn't on
-      # non-interactive PATH.
-      engram = {
-        type = "stdio";
-        command = "/opt/homebrew/bin/engram";
-        args = [ "mcp" ];
-      };
     };
 
     settings = {

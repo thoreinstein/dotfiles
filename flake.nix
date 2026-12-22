@@ -88,6 +88,7 @@
                 useUserPackages = true;
                 users.${username}.imports = [
                   ./modules/home
+                  ./modules/home/darwin.nix
                   ./hosts/${hostname}.nix
                 ];
                 sharedModules = [

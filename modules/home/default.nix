@@ -9,7 +9,6 @@
     ./cli.nix
     ./crate.nix
     ./direnv.nix
-    ./engram-vault-sync.nix
     ./mcp.nix
     ./mise.nix
     ./eza.nix
@@ -19,7 +18,6 @@
     ./gpg.nix
     ./nixvim
     ./pi
-    ./raycast.nix
     ./ripgrep.nix
     ./sops.nix
     ./ssh.nix
