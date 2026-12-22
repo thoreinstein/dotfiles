@@ -181,8 +181,31 @@
               statix.enable = true;
               deadnix.enable = true;
               shellcheck.enable = true;
+              actionlint.enable = true;
             };
           };
+        }
+        # modules/home has to stay portable: build it as a plain Linux home, without
+        # modules/home/darwin.nix. This also runs every package's own build checks
+        # (shellcheck on bin/, recall's go tests).
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          home-linux = (home-manager.lib.homeManagerConfiguration {
+            pkgs = import nixpkgs {
+              inherit system;
+              # Same list as modules/darwin/default.nix.
+              config.allowUnfreePredicate = pkg: builtins.elem (nixpkgs.lib.getName pkg) [ "antigravity-cli" "claude-code" "rtk" ];
+            };
+            extraSpecialArgs = {
+              inherit inputs;
+              username = "myers";
+              homeDirectory = "/home/myers";
+            };
+            modules = [
+              nixvim.homeModules.nixvim
+              sops-nix.homeManagerModules.sops
+              ./modules/home
+            ];
+          }).activationPackage;
         }
         # darwinConfigurations only exist for aarch64-darwin.
         // nixpkgs.lib.optionalAttrs (system == "aarch64-darwin") {
