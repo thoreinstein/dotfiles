@@ -10,7 +10,7 @@
 
     completionInit = ''
       autoload -Uz compinit
-      if [[ -f "$HOME/.cache/zsh/zcompdump" ]] && [[ $(date +'%j') == $(stat -f '%Sm' -t '%j' "$HOME/.cache/zsh/zcompdump" 2>/dev/null) ]]; then
+      if [[ -f "$HOME/.cache/zsh/zcompdump" ]] && [[ $(date +'%j') == $(date -r "$HOME/.cache/zsh/zcompdump" +'%j') ]]; then
         compinit -C -d "$HOME/.cache/zsh/zcompdump"
       else
         mkdir -p "$HOME/.cache/zsh"

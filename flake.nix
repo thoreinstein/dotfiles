@@ -185,27 +185,10 @@
             };
           };
         }
-        # modules/home has to stay portable: build it as a plain Linux home, without
-        # modules/home/darwin.nix. This also runs every package's own build checks
-        # (shellcheck on bin/, recall's go tests).
+        # Builds chicago with its whole home, so modules/home stays portable. This also
+        # runs every package's own build checks (shellcheck on bin/, recall's go tests).
         // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
-          home-linux = (home-manager.lib.homeManagerConfiguration {
-            pkgs = import nixpkgs {
-              inherit system;
-              # Same list as modules/darwin/default.nix.
-              config.allowUnfreePredicate = pkg: builtins.elem (nixpkgs.lib.getName pkg) [ "antigravity-cli" "claude-code" "rtk" ];
-            };
-            extraSpecialArgs = {
-              inherit inputs;
-              username = "myers";
-              homeDirectory = "/home/myers";
-            };
-            modules = [
-              nixvim.homeModules.nixvim
-              sops-nix.homeManagerModules.sops
-              ./modules/home
-            ];
-          }).activationPackage;
+          chicago = self.nixosConfigurations.chicago.config.system.build.toplevel;
         }
         # darwinConfigurations only exist for aarch64-darwin.
         // nixpkgs.lib.optionalAttrs (system == "aarch64-darwin") {
@@ -283,5 +266,39 @@
 
       # nix-darwin configurations
       darwinConfigurations = nixpkgs.lib.mapAttrs mkDarwinHost hosts;
+
+      # Gaming PC
+      nixosConfigurations.chicago =
+        let
+          specialArgs = {
+            inherit inputs;
+            username = "myers";
+            homeDirectory = "/home/myers";
+          };
+        in
+        nixpkgs.lib.nixosSystem {
+          system = "x86_64-linux";
+          inherit specialArgs;
+          modules = [
+            ./hosts/nixos/chicago.nix
+            home-manager.nixosModules.home-manager
+            {
+              home-manager = {
+                backupFileExtension = "bak";
+                useGlobalPkgs = true;
+                useUserPackages = true;
+                users.${specialArgs.username}.imports = [
+                  ./modules/home
+                  ./modules/home/linux.nix
+                ];
+                sharedModules = [
+                  nixvim.homeModules.nixvim
+                  sops-nix.homeManagerModules.sops
+                ];
+                extraSpecialArgs = specialArgs;
+              };
+            }
+          ];
+        };
     };
 }
