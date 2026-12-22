@@ -86,10 +86,6 @@
       (lib.mkAfter ''
         eval "$(zoxide init zsh --cmd cd)"
       '')
-      (lib.mkBefore ''
-        # Homebrew (nix-darwin doesn't add this to PATH)
-        path=(/opt/homebrew/bin /opt/homebrew/sbin $path)
-      '')
       ''
         # Shell options
         setopt autocd

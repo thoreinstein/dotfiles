@@ -95,7 +95,6 @@
       branch.autoSetupMerge = "simple";
       push.autoSetupRemote = true;
       worktree.guessRemote = true;
-      credential.helper = "osxkeychain";
       rerere.enabled = true;
       gpg.program = "gpg";
       advice.skippedCherryPicks = false;

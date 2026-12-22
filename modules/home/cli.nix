@@ -12,16 +12,9 @@
       nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkg-config ];
       buildInputs = (old.buildInputs or [ ]) ++ [ oniguruma ];
     }))
-    terminal-notifier
-    # macOS has no `timeout`, and agents reach for it. Only this one GNU tool, so ls/date/etc.
-    # stay BSD.
-    (writeShellScriptBin "timeout" ''exec ${coreutils}/bin/timeout "$@"'')
     uv
     yq-go
   ];
-
-  # presenterm on macOS reads Library/Application Support, not ~/.config (unless XDG_CONFIG_HOME is set).
-  home.file."Library/Application Support/presenterm/config.yaml".source = ./presenterm.yaml;
 
   programs = {
     asciinema = {

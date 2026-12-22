@@ -28,11 +28,9 @@
     enableZshIntegration = true;
     defaultCacheTtl = 60;
     maxCacheTtl = 120;
-    pinentry.package = pkgs.pinentry_mac;
   };
 
   home.packages = with pkgs; [
-    pinentry_mac
     yubikey-manager
     yubikey-personalization
   ];
