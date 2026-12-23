@@ -868,6 +868,10 @@ console.log("pi-guard hard deny logged auto: ok");
   assert.equal(await fromScript("S3b"), "allow_once");
   assert.equal(JSON.parse(requests.at(-1).body.messages[0].content).prior_calls.last.filter((c) => c.startsWith("test_judge_tool")).length, 3);
   assert.equal(sessScript, `sess-judge${n}`);
+  // a parallel top-level call in between does not split the batch either
+  await handler({ toolName: "read", toolCallId: "parallel-1", input: { path: "x" } }, judgeCtx());
+  assert.equal(await fromScript("S3c"), "allow_once");
+  assert.equal(JSON.parse(requests.at(-1).body.messages[0].content).prior_calls.last.filter((c) => c.startsWith("test_judge_tool")).length, 4);
   // a stop between the adapter's request and its decision: denied, and the judge is never asked
   {
     let claimed = null;
@@ -898,6 +902,26 @@ console.log("pi-guard hard deny logged auto: ok");
   ] } });
   await handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm queued2.txt" } }, delivered());
   assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).user_messages, ["yes, delete notes.txt", "don't delete anything else"]);
+  // two queued messages, only the first delivered: the second still reaches the judge
+  n++;
+  const sessQ = `sess-judge${n}`;
+  const withUsers = (...texts) => ({ ...judgeCtx(), sessionManager: { getSessionId: () => sessQ, getBranch: () => [
+    { type: "message", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content: "now look at the logs" } },
+    ...texts.map((t, i) => ({ type: "message", id: `u${i}`, timestamp: new Date(Date.now() + 1000).toISOString(), message: { role: "user", content: t } })),
+  ] } });
+  await inputHandler({ text: "first change", source: "interactive" }, withUsers());
+  await inputHandler({ text: "second change", source: "interactive" }, withUsers());
+  await handler({ toolName: "bash", toolCallId: "tq", input: { command: "rm q1.txt" } }, withUsers("first change"));
+  assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).user_messages, ["first change", "second change"]);
+  // a short queued message is not mistaken for one already sent because an older message contains it
+  n++;
+  const sessShort = `sess-judge${n}`;
+  const older = { ...judgeCtx(), sessionManager: { getSessionId: () => sessShort, getBranch: () => [
+    { type: "message", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content: "now look at the logs" } },
+  ] } };
+  await inputHandler({ text: "no", source: "interactive" }, older);
+  await handler({ toolName: "bash", toolCallId: "ts", input: { command: "rm s1.txt" } }, older);
+  assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).user_messages, ["now look at the logs", "no"]);
   delete policyTable.test_judge_tool;
 
   globalThis.fetch = realFetch;

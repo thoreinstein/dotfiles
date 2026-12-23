@@ -1071,16 +1071,28 @@ export default function (pi: ExtensionAPI) {
   const epochs = new Map();
   const epochOf = (sid) => epochs.get(sid) ?? 0;
   const bump = (sid) => epochs.set(sid, epochOf(sid) + 1);
-  // MCP calls each running script made: session -> Map(top-level script toolCallId -> calls).
+  // MCP calls scripts made since the user's last message, per session. One list for all scripts:
+  // the approval event does not say which script sent a call, and counting too many only asks more.
   const scriptCalls = new Map();
-  const scriptBatch = (sid, parent) => scriptCalls.get(sid)?.get(parent) ?? [];
+  const scriptBatch = (sid) => scriptCalls.get(sid) ?? [];
   // Messages the user sent that may not be in the transcript yet (pi queues a message typed
-  // mid-run): session -> [{ text, at }]. One leaves once a user message at or after it appears.
+  // mid-run): session -> [{ text, at }]. Each user entry written after a message was typed clears
+  // one: the one with the same text, else the oldest (a skill or template expands the text).
   const pendingInput = new Map();
+  const consumed = new Map();
   function undelivered(sid, branch) {
-    const users = branch.filter((e) => e.type === "message" && e.message.role === "user");
-    const left = (pendingInput.get(sid) ?? []).filter((p) => !users.some((e) =>
-      new Date(e.timestamp).getTime() >= p.at || userText(e).includes(p.text)));
+    const used = consumed.get(sid) ?? new Set();
+    consumed.set(sid, used);
+    const left = [...(pendingInput.get(sid) ?? [])];
+    branch.forEach((e, idx) => {
+      const key = e.id ?? `#${idx}`;
+      if (e.type !== "message" || e.message.role !== "user" || used.has(key)) return;
+      const at = new Date(e.timestamp).getTime();
+      const text = userText(e).trim();
+      let i = left.findIndex((p) => at >= p.at && text === p.text);
+      if (i < 0) i = left.findIndex((p) => at >= p.at);
+      if (i >= 0) { left.splice(i, 1); used.add(key); }
+    });
     pendingInput.set(sid, left);
     return left.map((p) => p.text);
   }
@@ -1159,15 +1171,11 @@ export default function (pi: ExtensionAPI) {
     }
     // A script's calls never reach tool_call; record each so the judge sees the batch so far.
     const script = request.origin !== "proxy" && request.origin !== "direct";
-    // Keyed by the top-level script, so a call the script made in between (bash, say) or a second
-    // script running alongside does not start the count again.
     const epoch = last?.sid ? epochOf(last.sid) : 0;
     let inflight = [];
     if (script && last?.sid) {
-      const parent = last.parentToolCallId ?? last.toolCallId;
-      if (!scriptCalls.has(last.sid)) scriptCalls.set(last.sid, new Map());
-      inflight = [...scriptBatch(last.sid, parent)];
-      scriptCalls.get(last.sid).set(parent, [...inflight, { tool: request.prefixedToolName, args: request.args ?? {} }]);
+      inflight = [...scriptBatch(last.sid)];
+      scriptCalls.set(last.sid, [...inflight, { tool: request.prefixedToolName, args: request.args ?? {} }]);
     }
     const policy = mcpPolicy(request.prefixedToolName, request.serverName, false, request.args ?? {});
     if (!policy || policy.action === "allow") return;
@@ -1246,7 +1254,7 @@ export default function (pi: ExtensionAPI) {
       const call = {
         args, origin: proxied ? "proxy" : "direct",
         toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId,
-        extraCalls: event.parentToolCallId ? scriptBatch(sid, event.parentToolCallId) : [],
+        extraCalls: event.parentToolCallId ? scriptBatch(sid) : [],
       };
       const [answer, reason] = await decideMcp(policy, call, ctx, { session_id: sid, tool: event.toolName, args: event.input, context });
       if (answer === "deny") return { block: true, reason };
@@ -1379,7 +1387,7 @@ export default function (pi: ExtensionAPI) {
     } else if ((verdict = await judgeNow(sid, ctx, { rule: rules.join(", "), reason: hits.map(([, why]) => why).join("; "),
       tool: event.toolName, args: event.input, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId,
       turnCalls: context.turn_tool_calls?.length ?? 0,
-      extraCalls: event.parentToolCallId ? scriptBatch(sid, event.parentToolCallId) : [] }))?.decision === "allow") {
+      extraCalls: event.parentToolCallId ? scriptBatch(sid) : [] }))?.decision === "allow") {
       answer = "allow";
     } else if (lateState(sid)) {
       // A stop or a no that came while the judge decided.
