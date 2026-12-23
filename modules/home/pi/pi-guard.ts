@@ -525,8 +525,7 @@ export function ghGrant(command) {
 // The tokenizer cannot see inside another command, so when one is nested (a shell or exec
 // wrapper, `find -exec`, `$(...)`, backticks, process substitution) the rules also run as
 // regexes over the raw string, quotes included. This over-asks rather than letting one through.
-// `$(`, backticks and `<(` inside single quotes are literal (a node -e or python -c script), so
-// they don't count as nesting.
+// Single-quoted text counts too: ruby/perl backticks and `sh -c` after another command run it.
 const WRAPPERS = new Set([
   "bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "exec", "xargs", "timeout", "nice", "ionice",
   "watch", "env", "ssh", "parallel", "su", "doas", "flock", "stdbuf", "setsid", "script", "busybox",
@@ -567,7 +566,7 @@ const RAW_RULES = [
 function isNested(stage, command) {
   const [raw0, ...rest] = stage;
   const bin = base((strip(stage)[0] ?? ""));
-  return NESTED.test(dropSingleQuoted(command)) || WRAPPERS.has(base(raw0)) || WRAPPERS.has(bin)
+  return NESTED.test(command) || WRAPPERS.has(base(raw0)) || WRAPPERS.has(bin)
     || (bin === "find" && rest.some((a) => /^-(exec|execdir|ok|okdir|delete)$/.test(a)));
 }
 
@@ -1185,7 +1184,7 @@ export default function (pi: ExtensionAPI) {
     // The tokenizer doesn't look inside "$(...)"; there a heredoc shows as `<<WORD` ending its line.
     if (parsed.heredoc || /(^|[^<])<<-?[ \t]*(['"]?)[A-Za-z_][\w.-]*\2[ \t]*(\)[ \t]*)?\n/.test(command)) hits.push(["heredoc", "heredoc (<<EOF)"]);
     else if (parsed.unsafe) hits.push(["heredoc-unclear", "heredoc pi-guard can't parse (no closing line, or `<<` near `((`)"]);
-    if (parsed.unsafe || stages.some((s) => isNested(s, command)) || NESTED.test(dropSingleQuoted(command))) {
+    if (parsed.unsafe || stages.some((s) => isNested(s, command)) || NESTED.test(command)) {
       for (const [name, why, re] of RAW_RULES) {
         if (re.test(command) && !hits.some(([n]) => n === name)) hits.push([name, why]);
       }

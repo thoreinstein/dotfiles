@@ -416,21 +416,21 @@ for (const cmd of [
   "git status # git push",
   "echo a#b; git log -1",
 ]) assert.equal(await verdict(cmd), "allow", cmd);
-// backticks and $( inside single quotes are literal, so script text there is not scanned as
-// shell: a node script that mentions rm, replace or tofu destroy runs without asking
-for (const cmd of [
-  "node -e 'const s = `old`; console.log(s.replace(\"a\", \"b\")); // rm /tmp/oldctl'",
-  "node -e 'console.log(`tofu plan, no destroy`)'",
-  "node -e 'const x = $(1)'",
-]) assert.equal(await verdict(cmd), "allow", cmd);
-// real nesting still scans the raw text
+// nesting scans the raw text, single quotes included: ruby/perl backticks and a later `sh -c`
+// run single-quoted text, and an apostrophe in a comment must not hide a real $(...)
 for (const cmd of [
   "echo `rm x`",
   "echo \"$(rm x)\"",
   "echo \"`rm x`\"",
   "bash -c 'rm x'",
   "node -e '`ok`' $(rm y)",
+  "perl -e '`rm -rf x`'",
+  "docker exec c sh -c '$(rm -rf x)'",
 ]) assert.equal(await verdict(cmd), "ask", cmd);
+for (const cmd of [
+  "ls # it's\necho \"$(git push --force)\" # '",
+  "ruby -e '`git push --force`'",
+]) assert.match(await verdict(cmd), /^deny/, cmd);
 console.log("pi-guard wrappers/grouping/aliases: ok");
 
 // gh commands that write to GitHub ask, directly and nested; reads don't
