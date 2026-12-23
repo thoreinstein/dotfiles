@@ -1002,9 +1002,9 @@ export function agentMessage(branch, toolCallId, parentToolCallId) {
 // anything else shows the dialog as before. It needs pi's polaris provider, so it only runs on
 // the work Mac; elsewhere it returns null and every dialog shows. Never throws.
 export const JUDGE_MODEL = { provider: "polaris", id: "anthropic.Claude.Haiku" };
-// turnCalls is pi-guard's own count of calls since the user's message: it includes calls a running
-// script made, which are not in the transcript yet.
-async function askJudge(ctx, { rule, reason, tool, args, toolCallId, parentToolCallId, turnCalls = 0 }) {
+// turnCalls is pi-guard's own count of top-level calls since the user's message. extraCalls are the
+// calls the running script already made: the transcript shows them only once the script ends.
+async function askJudge(ctx, { rule, reason, tool, args, toolCallId, parentToolCallId, turnCalls = 0, extraCalls = [] }) {
   try {
     const model = ctx?.modelRegistry?.find?.(JUDGE_MODEL.provider, JUDGE_MODEL.id);
     if (!model) return null;
@@ -1013,7 +1013,8 @@ async function askJudge(ctx, { rule, reason, tool, args, toolCallId, parentToolC
     const branch = ctx.sessionManager.getBranch();
     const seen = judgeContext(branch, parentToolCallId ?? toolCallId);
     const input = { rule, reason, call: { tool, args }, agentMessage: agentMessage(branch, toolCallId, parentToolCallId),
-      ...seen, priorTotal: Math.max(seen.priorTotal, turnCalls) };
+      ...seen, priorCalls: [...seen.priorCalls, ...extraCalls].slice(-60),
+      priorTotal: Math.max(seen.priorTotal, turnCalls) + extraCalls.length };
     return await judge(input, messagesModel({ baseUrl: auth.baseUrl ?? model.baseUrl, apiKey: auth.apiKey, headers: auth.headers, model: model.id }));
   } catch (err) {
     return { decision: "ask", reason: `judge failed: ${err?.message ?? err}`, ms: 0 };
@@ -1064,9 +1065,17 @@ export default function (pi: ExtensionAPI) {
   // Per-session state: normal, denied or stopped (see nextState).
   const states = new Map();
   const stateOf = (sid) => states.get(sid) ?? "normal";
+  // Bumped by every message from the user and every state change (a no, a stop, a resume): a judge
+  // verdict reached before the bump is stale.
+  const epochs = new Map();
+  const epochOf = (sid) => epochs.get(sid) ?? 0;
+  const bump = (sid) => epochs.set(sid, epochOf(sid) + 1);
+  // MCP calls the running script made, per session: { parent: the script's toolCallId, calls }.
+  const scriptCalls = new Map();
   function setState(sid, state, ctx, persist = true) {
     if (stateOf(sid) === state) return;
     states.set(sid, state);
+    bump(sid);
     if (persist) pi.appendEntry?.("pi-guard-state", { state });
     if (ctx?.hasUI) ctx.ui.setStatus?.("pi-guard", state === "stopped" ? "GUARD: stopped (/guard resume)"
       : state === "denied" ? "GUARD: frozen until your next message" : undefined);
@@ -1077,6 +1086,18 @@ export default function (pi: ExtensionAPI) {
   const FROZEN = "Denied by pi-guard: the user said no to the last request. Do not retry it or try another way; "
     + "wait for the user's next message.";
 
+  // The judge's verdict, or ask when the user spoke or answered while it decided: an allow
+  // reached on the old conversation does not count.
+  async function judgeNow(sid, ctx, args) {
+    const epoch = epochOf(sid);
+    const verdict = await askJudge(ctx, args);
+    if (verdict?.decision === "allow" && epochOf(sid) !== epoch) {
+      return { decision: "ask", reason: "judge said allow, but the user acted while it decided", ms: verdict.ms };
+    }
+    return verdict;
+  }
+  const lateState = (sid) => (stateOf(sid) === "stopped" ? STOPPED : stateOf(sid) === "denied" ? FROZEN : null);
+
   // Applies an MCP_POLICY entry and logs it. Returns [answer, reason], answer "allow" or "deny".
   async function decideMcp(policy, call, ctx, entry) {
     if (policy.action === "allow") return ["allow"];
@@ -1084,13 +1105,12 @@ export default function (pi: ExtensionAPI) {
     if (policy.action === "deny") [answer, reason] = ["deny", policy.reason];
     else if (stateOf(entry.session_id) === "denied") [answer, reason] = ["deny", FROZEN];
     else if (!ctx?.hasUI) [answer, reason] = ["deny", "Denied by pi-guard: this MCP call needs confirmation and no UI is available."];
-    else if ((verdict = await askJudge(ctx, { rule: policy.rule, reason: policy.reason, tool: policy.tool, args: call.args,
+    else if ((verdict = await judgeNow(entry.session_id, ctx, { rule: policy.rule, reason: policy.reason, tool: policy.tool, args: call.args,
       toolCallId: call.toolCallId, parentToolCallId: call.parentToolCallId,
-      turnCalls: entry.context?.turn_tool_calls?.length ?? 0 }))?.decision === "allow") {
-      // A stop or a no can arrive while the judge thinks; either beats its allow.
-      const now = stateOf(entry.session_id);
-      [answer, reason] = now === "stopped" ? ["deny", STOPPED] : now === "denied" ? ["deny", FROZEN] : ["allow"];
-    } else {
+      turnCalls: call.turnCalls ?? entry.context?.turn_tool_calls?.length ?? 0, extraCalls: call.extraCalls }))?.decision === "allow") answer = "allow";
+    // A stop or a no that came while the judge decided.
+    else if (lateState(entry.session_id)) [answer, reason] = ["deny", lateState(entry.session_id)];
+    else {
       prompted = true;
       const ok = await ctx.ui.confirm("pi-guard", `${policy.reason ?? policy.rule}\n\n${policy.tool} ${JSON.stringify(call.args)}${judgeNote(verdict)}`);
       [answer, reason] = [ok ? "allow" : "deny", "Denied by user via pi-guard."];
@@ -1122,6 +1142,16 @@ export default function (pi: ExtensionAPI) {
       request.claim(() => "deny");
       return;
     }
+    // A script's calls never reach tool_call; record each so the judge sees the batch so far.
+    const script = request.origin !== "proxy" && request.origin !== "direct";
+    let inflight = [];
+    if (script && last?.sid) {
+      const prev = scriptCalls.get(last.sid);
+      const cur = prev?.parent === last.toolCallId ? prev : { parent: last.toolCallId, calls: [] };
+      inflight = [...cur.calls];
+      cur.calls.push({ tool: request.prefixedToolName, args: request.args ?? {} });
+      scriptCalls.set(last.sid, cur);
+    }
     const policy = mcpPolicy(request.prefixedToolName, request.serverName, false, request.args ?? {});
     if (!policy || policy.action === "allow") return;
     const key = receipt(policy.tool, request.args);
@@ -1132,7 +1162,8 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     request.claim(async () => {
-      const call = { args: request.args ?? {}, origin: request.origin, toolCallId: last?.toolCallId, parentToolCallId: last?.parentToolCallId };
+      const call = { args: request.args ?? {}, origin: request.origin, toolCallId: last?.toolCallId, parentToolCallId: last?.parentToolCallId,
+        ...(script && { turnCalls: turnCalls.get(last?.sid)?.length ?? 0, extraCalls: inflight }) };
       const [answer] = await decideMcp(policy, call, last?.ctx, {
         session_id: last?.sid ?? null, tool: request.prefixedToolName, args: request.args,
         context: last?.context ?? emptyLogContext(),
@@ -1152,7 +1183,9 @@ export default function (pi: ExtensionAPI) {
   pi.on("input", async (event, ctx) => {
     const sid = ctx.sessionManager.getSessionId();
     turnCalls.set(sid, []);
+    scriptCalls.delete(sid);
     if (event.source === "extension") return;
+    bump(sid);
     runs.delete(sid);
     setState(sid, nextState(stateOf(sid), { type: "input", text: event.text }), ctx);
   });
@@ -1323,12 +1356,14 @@ export default function (pi: ExtensionAPI) {
     } else if (!ctx.hasUI) {
       answer = "deny";
       reason = "Denied by pi-guard: this command needs confirmation and no UI is available.";
-    } else if ((verdict = await askJudge(ctx, { rule: rules.join(", "), reason: hits.map(([, why]) => why).join("; "),
+    } else if ((verdict = await judgeNow(sid, ctx, { rule: rules.join(", "), reason: hits.map(([, why]) => why).join("; "),
       tool: event.toolName, args: event.input, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId,
       turnCalls: context.turn_tool_calls?.length ?? 0 }))?.decision === "allow") {
-      // A stop or a no can arrive while the judge thinks; either beats its allow.
-      const now = stateOf(sid);
-      [answer, reason] = now === "stopped" ? ["deny", STOPPED] : now === "denied" ? ["deny", FROZEN] : ["allow"];
+      answer = "allow";
+    } else if (lateState(sid)) {
+      // A stop or a no that came while the judge decided.
+      answer = "deny";
+      reason = lateState(sid);
     } else if (grant) {
       const yes = "Yes", always = `Yes, and allow ${grant.label} for the rest of this session`;
       prompted = true;

@@ -167,8 +167,11 @@ assert.deepEqual(rules("echo api.firehydrant.io"), []);
 console.log("pi-guard mcp-bypass: ok");
 
 // the handler denies without prompting and logs host, path, method and session
-let handler, inputHandler;
-guard({ on: (event, fn) => { if (event === "tool_call") handler = fn; if (event === "input") inputHandler = fn; } });
+let handler, inputHandler, approvalHandler;
+guard({
+  on: (event, fn) => { if (event === "tool_call") handler = fn; if (event === "input") inputHandler = fn; },
+  events: { on: (event, fn) => { if (event === "pi-mcp-adapter:tool-approval-request") approvalHandler = fn; } },
+});
 const ctx = {
   hasUI: true,
   ui: { confirm: () => { throw new Error("mcp-bypass must not prompt"); } },
@@ -789,7 +792,30 @@ console.log("pi-guard hard deny logged auto: ok");
     assert.equal(raced?.block, true, `${say} during the judge`);
     assert.match(raced.reason, reasonRe);
     const rec = guardLog().filter((e) => e.session_id === sessRace && e.args?.command === "rm race.txt").at(-1);
-    assert.deepEqual([rec.answer, rec.auto, rec.judge.decision], ["deny", true, "allow"]);
+    assert.deepEqual([rec.answer, rec.auto, rec.judge.decision], ["deny", true, "ask"]);
+    assert.match(rec.judge.reason, /user acted while it decided/);
+  }
+  // a correction, or a no and then a message, while the judge decides: its allow is stale, so the dialog shows
+  for (const act of ["correct", "no-then-message"]) {
+    n++; dialogs = 0;
+    let release;
+    reply = () => new Promise((r) => { release = () => r({ decision: "allow", reason: "x" }); });
+    const sentBefore = requests.length;
+    const pending = handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm late.txt" } }, judgeCtx());
+    while (requests.length === sentBefore) await new Promise((r) => setImmediate(r));
+    if (act === "no-then-message") {
+      reply = () => ({ decision: "ask", reason: "unsure" });
+      answerYes = false;
+      await handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm other-late.txt" } }, judgeCtx());
+      answerYes = true;
+    }
+    await inputHandler({ text: "wait, only notes.txt", source: "interactive" }, judgeCtx());
+    const shown = dialogs;
+    release();
+    assert.equal(await pending, undefined, act);
+    assert.equal(dialogs, shown + 1, `${act}: the dialog shows`);
+    const rec = guardLog().filter((e) => e.session_id === `sess-judge${n}` && e.args?.command === "rm late.txt").at(-1);
+    assert.deepEqual([rec.answer, rec.auto, rec.judge.decision], ["allow", false, "ask"]);
   }
 
   // the judge hears pi-guard's own count of calls this turn, which includes a running script's calls
@@ -815,6 +841,29 @@ console.log("pi-guard hard deny logged auto: ok");
   assert.equal(dialogs, 1);
   assert.match(dialogText, /judge \(\d+ ms\): a second batch/);
   assert.deepEqual([lastRec().auto, lastRec().judge.decision], [false, "ask"]);
+  // a script's calls reach only the approval event: each one the judge sees counts the calls before it
+  n++; dialogs = 0;
+  reply = () => ({ decision: "allow", reason: "x" });
+  await handler({ toolName: "codemode", toolCallId: "script-1", input: { code: "..." } }, judgeCtx());
+  const fromScript = async (summary) => {
+    let claimed = null;
+    approvalHandler({ serverName: "x", prefixedToolName: "test_judge_tool", args: { summary }, origin: "script", claim: (h) => { claimed = h; return true; } });
+    return claimed();
+  };
+  for (const [i, summary] of ["S1", "S2", "S3"].entries()) {
+    assert.equal(await fromScript(summary), "allow_once");
+    const p = JSON.parse(requests.at(-1).body.messages[0].content);
+    assert.equal(p.call.args.summary, summary);
+    assert.ok(p.prior_calls.total >= i + 1, `${summary}: total ${p.prior_calls.total}`);
+    assert.deepEqual(p.prior_calls.last.filter((c) => c.startsWith("test_judge_tool")),
+      ["S1", "S2"].slice(0, i).map((x) => `test_judge_tool {"summary":"${x}"}`));
+  }
+  // a new user message starts the count again
+  await inputHandler({ text: "now three more", source: "interactive" }, judgeCtx());
+  await handler({ toolName: "codemode", toolCallId: "script-2", input: { code: "..." } }, judgeCtx());
+  await fromScript("S4");
+  assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).prior_calls.last.filter((c) => c.startsWith("test_judge_tool")), []);
+  assert.equal(dialogs, 0);
   delete policyTable.test_judge_tool;
 
   globalThis.fetch = realFetch;
