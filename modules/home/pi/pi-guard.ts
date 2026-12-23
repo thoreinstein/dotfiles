@@ -525,6 +525,8 @@ export function ghGrant(command) {
 // The tokenizer cannot see inside another command, so when one is nested (a shell or exec
 // wrapper, `find -exec`, `$(...)`, backticks, process substitution) the rules also run as
 // regexes over the raw string, quotes included. This over-asks rather than letting one through.
+// `$(`, backticks and `<(` inside single quotes are literal (a node -e or python -c script), so
+// they don't count as nesting.
 const WRAPPERS = new Set([
   "bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "exec", "xargs", "timeout", "nice", "ionice",
   "watch", "env", "ssh", "parallel", "su", "doas", "flock", "stdbuf", "setsid", "script", "busybox",
@@ -565,7 +567,7 @@ const RAW_RULES = [
 function isNested(stage, command) {
   const [raw0, ...rest] = stage;
   const bin = base((strip(stage)[0] ?? ""));
-  return NESTED.test(command) || WRAPPERS.has(base(raw0)) || WRAPPERS.has(bin)
+  return NESTED.test(dropSingleQuoted(command)) || WRAPPERS.has(base(raw0)) || WRAPPERS.has(bin)
     || (bin === "find" && rest.some((a) => /^-(exec|execdir|ok|okdir|delete)$/.test(a)));
 }
 
@@ -1183,7 +1185,7 @@ export default function (pi: ExtensionAPI) {
     // The tokenizer doesn't look inside "$(...)"; there a heredoc shows as `<<WORD` ending its line.
     if (parsed.heredoc || /(^|[^<])<<-?[ \t]*(['"]?)[A-Za-z_][\w.-]*\2[ \t]*(\)[ \t]*)?\n/.test(command)) hits.push(["heredoc", "heredoc (<<EOF)"]);
     else if (parsed.unsafe) hits.push(["heredoc-unclear", "heredoc pi-guard can't parse (no closing line, or `<<` near `((`)"]);
-    if (parsed.unsafe || stages.some((s) => isNested(s, command)) || NESTED.test(command)) {
+    if (parsed.unsafe || stages.some((s) => isNested(s, command)) || NESTED.test(dropSingleQuoted(command))) {
       for (const [name, why, re] of RAW_RULES) {
         if (re.test(command) && !hits.some(([n]) => n === name)) hits.push([name, why]);
       }
@@ -1248,7 +1250,8 @@ export default function (pi: ExtensionAPI) {
     const noVerify = rules.includes("git-no-verify");
     const noSign = rules.includes("git-no-sign");
     const amend = rules.includes("git-amend");
-    let answer, reason;
+    // Only the two dialog branches set this; every other answer is automatic.
+    let answer, reason, prompted = false;
     if (noVerify) {
       answer = "deny";
       reason = "Denied by pi-guard: skipping hooks (--no-verify, commit -n, SKIP=, core.hooksPath) is never allowed. Fix what the hook reports, or stop and tell the user.";
@@ -1291,19 +1294,19 @@ export default function (pi: ExtensionAPI) {
       reason = "Denied by pi-guard: this command needs confirmation and no UI is available.";
     } else if (grant) {
       const yes = "Yes", always = `Yes, and allow ${grant.label} for the rest of this session`;
+      prompted = true;
       const pick = await ctx.ui.select(`pi-guard: ${hits.map(([, why]) => why).join("; ")}\n\n${command}`, [yes, always, "No"]);
       answer = pick === yes || pick === always ? "allow" : "deny";
       reason = "Denied by user via pi-guard.";
       if (pick === always) grants.set(sid, (grants.get(sid) ?? new Set()).add(grant.key));
       if (answer === "deny") setState(sid, nextState(stateOf(sid), { type: "user-deny" }), ctx);
     } else {
+      prompted = true;
       const ok = await ctx.ui.confirm("pi-guard", `${hits.map(([, why]) => why).join("; ")}\n\n${command}`);
       answer = ok ? "allow" : "deny";
       reason = "Denied by user via pi-guard.";
       if (!ok) setState(sid, nextState(stateOf(sid), { type: "user-deny" }), ctx);
     }
-    const frozen = reason === FROZEN;
-
     // A denied loop keeps its count so the retry asks again; an allowed one starts a new window.
     if (looping && answer === "allow") run.count = 0;
 
@@ -1321,7 +1324,7 @@ export default function (pi: ExtensionAPI) {
         ...(requests.length && { requests: requests.map(({ host, path, method }) => ({ host, path, method })) }),
         ...(grants.get(sid)?.has(grant?.key) && { grant: grant.key }),
         answer,
-        auto: noVerify || amend || compound || requests.length > 0 || reason === NARRATION || frozen || !!granted || !ctx.hasUI,
+        auto: !prompted,
       });
     } catch (err) {
       // Failing closed beats running an unlogged call.

@@ -416,6 +416,21 @@ for (const cmd of [
   "git status # git push",
   "echo a#b; git log -1",
 ]) assert.equal(await verdict(cmd), "allow", cmd);
+// backticks and $( inside single quotes are literal, so script text there is not scanned as
+// shell: a node script that mentions rm, replace or tofu destroy runs without asking
+for (const cmd of [
+  "node -e 'const s = `old`; console.log(s.replace(\"a\", \"b\")); // rm /tmp/oldctl'",
+  "node -e 'console.log(`tofu plan, no destroy`)'",
+  "node -e 'const x = $(1)'",
+]) assert.equal(await verdict(cmd), "allow", cmd);
+// real nesting still scans the raw text
+for (const cmd of [
+  "echo `rm x`",
+  "echo \"$(rm x)\"",
+  "echo \"`rm x`\"",
+  "bash -c 'rm x'",
+  "node -e '`ok`' $(rm y)",
+]) assert.equal(await verdict(cmd), "ask", cmd);
 console.log("pi-guard wrappers/grouping/aliases: ok");
 
 // gh commands that write to GitHub ask, directly and nested; reads don't
@@ -640,6 +655,31 @@ console.log("pi-guard codegraph nudge: ok");
 // ---- Session state: freeze after a denial, stop, receipts, logged-only rules ----
 const { isStop, nextState, shadowRules } = await import(pathToFileURL(resolve(process.argv[2])).href);
 const guardLog = () => readFileSync(join(homedir(), ".pi", "agent", "guard-log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+// a deny that never showed a dialog is logged auto, whichever rule made it
+{
+  let hard = 0;
+  const hardCtx = {
+    hasUI: true,
+    ui: { confirm: () => { throw new Error("hard deny must not prompt"); }, select: () => { throw new Error("hard deny must not prompt"); } },
+    sessionManager: { getSessionId: () => `sess-hard${hard}`, getBranch: () => [] },
+  };
+  const cmds = {
+    "git-no-sign": "git commit --no-gpg-sign -m x",
+    "git-history": "git rebase main",
+    heredoc: "cat > f.txt <<'EOF'\nhi\nEOF",
+    "git-compound": "git status && git checkout main",
+  };
+  for (const [rule, command] of Object.entries(cmds)) {
+    hard++;
+    const res = await handler({ toolName: "bash", toolCallId: "t-hard", input: { command } }, hardCtx);
+    assert.equal(res?.block, true, rule);
+    const rec = guardLog().filter((e) => e.session_id === `sess-hard${hard}`).at(-1);
+    assert.ok(rec.rules.includes(rule), `${rule}: ${rec.rules}`);
+    assert.deepEqual([rec.answer, rec.auto], ["deny", true], `${rule} is logged auto`);
+  }
+}
+console.log("pi-guard hard deny logged auto: ok");
 
 // a message that opens with stop, halt or shut up is a stop, whatever follows
 for (const t of ["stop", "Stop.", "STOP!", "  stop now ", "stop everything", "halt", "shut up", "Shut  up!!",
