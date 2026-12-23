@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { judge, judgeContext, messagesModel } from "./judge.ts";
 
 const LOG = join(homedir(), ".pi", "agent", "guard-log.jsonl");
 const LOOP_LIMIT = 10;
@@ -997,6 +998,25 @@ export function agentMessage(branch, toolCallId, parentToolCallId) {
   return null;
 }
 
+// The decision model (judge.ts) answers before any dialog: allow runs the call without asking,
+// anything else shows the dialog as before. It needs pi's polaris provider, so it only runs on
+// the work Mac; elsewhere it returns null and every dialog shows. Never throws.
+export const JUDGE_MODEL = { provider: "polaris", id: "anthropic.Claude.Haiku" };
+async function askJudge(ctx, { rule, reason, tool, args, toolCallId, parentToolCallId }) {
+  try {
+    const model = ctx?.modelRegistry?.find?.(JUDGE_MODEL.provider, JUDGE_MODEL.id);
+    if (!model) return null;
+    const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+    if (!auth?.ok || !auth.apiKey) return null;
+    const branch = ctx.sessionManager.getBranch();
+    const input = { rule, reason, call: { tool, args }, agentMessage: agentMessage(branch, toolCallId, parentToolCallId), ...judgeContext(branch) };
+    return await judge(input, messagesModel({ baseUrl: auth.baseUrl ?? model.baseUrl, apiKey: auth.apiKey, headers: auth.headers, model: model.id }));
+  } catch (err) {
+    return { decision: "ask", reason: `judge failed: ${err?.message ?? err}`, ms: 0 };
+  }
+}
+const judgeNote = (verdict) => (verdict ? `\n\njudge (${verdict.ms} ms): ${verdict.reason}` : "");
+
 // Code searches that codegraph_explore usually answers better. A search counts only as the first
 // stage of a pipeline, so `ps | grep x` filtering another command's output does not.
 const SEARCHERS = new Set(["grep", "rg", "find", "fd", "ag"]);
@@ -1056,12 +1076,15 @@ export default function (pi: ExtensionAPI) {
   // Applies an MCP_POLICY entry and logs it. Returns [answer, reason], answer "allow" or "deny".
   async function decideMcp(policy, call, ctx, entry) {
     if (policy.action === "allow") return ["allow"];
-    let answer, reason, frozen = false;
+    let answer, reason, verdict = null, prompted = false;
     if (policy.action === "deny") [answer, reason] = ["deny", policy.reason];
-    else if (stateOf(entry.session_id) === "denied") [answer, reason, frozen] = ["deny", FROZEN, true];
+    else if (stateOf(entry.session_id) === "denied") [answer, reason] = ["deny", FROZEN];
     else if (!ctx?.hasUI) [answer, reason] = ["deny", "Denied by pi-guard: this MCP call needs confirmation and no UI is available."];
+    else if ((verdict = await askJudge(ctx, { rule: policy.rule, reason: policy.reason, tool: policy.tool, args: call.args,
+      toolCallId: call.toolCallId, parentToolCallId: call.parentToolCallId }))?.decision === "allow") answer = "allow";
     else {
-      const ok = await ctx.ui.confirm("pi-guard", `${policy.reason ?? policy.rule}\n\n${policy.tool} ${JSON.stringify(call.args)}`);
+      prompted = true;
+      const ok = await ctx.ui.confirm("pi-guard", `${policy.reason ?? policy.rule}\n\n${policy.tool} ${JSON.stringify(call.args)}${judgeNote(verdict)}`);
       [answer, reason] = [ok ? "allow" : "deny", "Denied by user via pi-guard."];
       if (!ok) setState(entry.session_id, nextState(stateOf(entry.session_id), { type: "user-deny" }), ctx);
     }
@@ -1074,8 +1097,9 @@ export default function (pi: ExtensionAPI) {
         last_user_message: ctx ? lastUserMessage(ctx) : null,
         agent_message: ctx ? agentMessage(ctx.sessionManager.getBranch(), call.toolCallId, call.parentToolCallId) : null,
         mcp: { tool: policy.tool, args: call.args, origin: call.origin },
+        ...(verdict && { judge: verdict }),
         answer,
-        auto: policy.action === "deny" || frozen || !ctx?.hasUI,
+        auto: !prompted,
       });
     } catch (err) {
       return ["deny", `pi-guard could not write ${LOG}: ${err}`];
@@ -1250,7 +1274,7 @@ export default function (pi: ExtensionAPI) {
     const noSign = rules.includes("git-no-sign");
     const amend = rules.includes("git-amend");
     // Only the two dialog branches set this; every other answer is automatic.
-    let answer, reason, prompted = false;
+    let answer, reason, prompted = false, verdict = null;
     if (noVerify) {
       answer = "deny";
       reason = "Denied by pi-guard: skipping hooks (--no-verify, commit -n, SKIP=, core.hooksPath) is never allowed. Fix what the hook reports, or stop and tell the user.";
@@ -1291,17 +1315,20 @@ export default function (pi: ExtensionAPI) {
     } else if (!ctx.hasUI) {
       answer = "deny";
       reason = "Denied by pi-guard: this command needs confirmation and no UI is available.";
+    } else if ((verdict = await askJudge(ctx, { rule: rules.join(", "), reason: hits.map(([, why]) => why).join("; "),
+      tool: event.toolName, args: event.input, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId }))?.decision === "allow") {
+      answer = "allow";
     } else if (grant) {
       const yes = "Yes", always = `Yes, and allow ${grant.label} for the rest of this session`;
       prompted = true;
-      const pick = await ctx.ui.select(`pi-guard: ${hits.map(([, why]) => why).join("; ")}\n\n${command}`, [yes, always, "No"]);
+      const pick = await ctx.ui.select(`pi-guard: ${hits.map(([, why]) => why).join("; ")}\n\n${command}${judgeNote(verdict)}`, [yes, always, "No"]);
       answer = pick === yes || pick === always ? "allow" : "deny";
       reason = "Denied by user via pi-guard.";
       if (pick === always) grants.set(sid, (grants.get(sid) ?? new Set()).add(grant.key));
       if (answer === "deny") setState(sid, nextState(stateOf(sid), { type: "user-deny" }), ctx);
     } else {
       prompted = true;
-      const ok = await ctx.ui.confirm("pi-guard", `${hits.map(([, why]) => why).join("; ")}\n\n${command}`);
+      const ok = await ctx.ui.confirm("pi-guard", `${hits.map(([, why]) => why).join("; ")}\n\n${command}${judgeNote(verdict)}`);
       answer = ok ? "allow" : "deny";
       reason = "Denied by user via pi-guard.";
       if (!ok) setState(sid, nextState(stateOf(sid), { type: "user-deny" }), ctx);
@@ -1322,6 +1349,7 @@ export default function (pi: ExtensionAPI) {
         agent_message: agentMessage(ctx.sessionManager.getBranch(), event.toolCallId, event.parentToolCallId),
         ...(requests.length && { requests: requests.map(({ host, path, method }) => ({ host, path, method })) }),
         ...(grants.get(sid)?.has(grant?.key) && { grant: grant.key }),
+        ...(verdict && { judge: verdict }),
         answer,
         auto: !prompted,
       });

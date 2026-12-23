@@ -155,12 +155,14 @@
               {
                 nativeBuildInputs = with pkgs; [ bash nodejs jq ];
               } ''
-              bash ${./modules/home/pi/test_pi_guard.sh} ${./modules/home/pi/pi-guard.ts}
+              # The folder, not the file: pi-guard.ts imports ./judge.ts.
+              bash ${./modules/home/pi/test_pi_guard.sh} ${./modules/home/pi}/pi-guard.ts
               bash ${./modules/home/pi/test_pi_notify.sh} ${./modules/home/pi/pi-notify.ts}
               bash ${./modules/home/pi/test_pi_claims.sh} ${./modules/home/pi/pi-claims.ts}
               bash ${./modules/home/pi/test_pi_doctor.sh} ${./modules/home/pi/pi-doctor.ts}
               bash ${./modules/home/pi}/history/test_guard_history.sh
               bash ${./modules/home/pi}/history/test_replay.sh
+              bash ${./modules/home/pi/test_judge.sh} ${./modules/home/pi}
               touch $out
             '';
 

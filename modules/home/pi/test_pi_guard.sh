@@ -681,6 +681,111 @@ const guardLog = () => readFileSync(join(homedir(), ".pi", "agent", "guard-log.j
 }
 console.log("pi-guard hard deny logged auto: ok");
 
+// ---- The judge answers before a dialog: allow skips it, anything else shows it ----
+{
+  const { JUDGE_MODEL, MCP_POLICY: policyTable } = await import(pathToFileURL(resolve(process.argv[2])).href);
+  const realFetch = globalThis.fetch;
+  const requests = [];
+  let reply = () => ({ decision: "allow", reason: "the user asked for it" });
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    const r = reply();
+    if (r instanceof Error) throw r;
+    return { ok: true, json: async () => ({ content: [{ type: "text", text: JSON.stringify(r) }] }) };
+  };
+  let n = 0, dialogs = 0, dialogText = "", answerYes = true, registry = true, authOk = true;
+  const model = { provider: "polaris", id: "anthropic.Claude.Haiku", baseUrl: "https://gw.example" };
+  const judgeCtx = () => ({
+    hasUI: true,
+    ui: {
+      confirm: async (_t, text) => { dialogs++; dialogText = text; return answerYes; },
+      select: async (text, [yes]) => { dialogs++; dialogText = text; return answerYes ? yes : "No"; },
+      setStatus: () => {}, notify: () => {},
+    },
+    ...(registry && { modelRegistry: {
+      find: (p, id) => (p === JUDGE_MODEL.provider && id === JUDGE_MODEL.id ? model : undefined),
+      getApiKeyAndHeaders: async () => (authOk ? { ok: true, apiKey: "k-test", headers: { "x-extra": "1" } } : { ok: false, error: "no key" }),
+    } }),
+    sessionManager: { getSessionId: () => `sess-judge${n}`, getBranch: () => [
+      { type: "message", message: { role: "user", content: "yes, delete notes.txt" } },
+      { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Deleting it." }, { type: "toolCall", id: "tj", name: "bash", arguments: {} }] } },
+    ] },
+  });
+  const bash = async (command) => { n++; dialogs = 0; return handler({ toolName: "bash", toolCallId: "tj", input: { command } }, judgeCtx()); };
+  const lastRec = () => guardLog().filter((e) => e.session_id === `sess-judge${n}`).at(-1);
+
+  // allow: no dialog, logged automatic with the verdict
+  assert.equal(await bash("rm notes.txt"), undefined);
+  assert.equal(dialogs, 0);
+  assert.deepEqual([lastRec().answer, lastRec().auto, lastRec().judge.decision, lastRec().judge.reason], ["allow", true, "allow", "the user asked for it"]);
+  const req = requests.at(-1);
+  assert.equal(req.url, "https://gw.example/v1/messages");
+  assert.deepEqual([req.headers.authorization, req.headers["x-extra"], req.body.model], ["Bearer k-test", "1", "anthropic.Claude.Haiku"]);
+  assert.ok(req.body.messages[0].content.includes("User's last message:\nyes, delete notes.txt"));
+  assert.ok(req.body.messages[0].content.includes("Agent, with this call:\nDeleting it."));
+  assert.match(req.body.messages[0].content, /pi-guard rule rm: [^\n]+\nbash \{"command":"rm notes\.txt"\}/);
+
+  // ask: the dialog shows, with the judge's reason; the user's answer is logged manual
+  reply = () => ({ decision: "ask", reason: "not requested" });
+  assert.equal(await bash("rm other.txt"), undefined);
+  assert.equal(dialogs, 1);
+  assert.match(dialogText, /judge \(\d+ ms\): not requested/);
+  assert.deepEqual([lastRec().answer, lastRec().auto, lastRec().judge.decision], ["allow", false, "ask"]);
+
+  // a failed request is ask
+  reply = () => new Error("ECONNREFUSED");
+  assert.equal(await bash("rm third.txt"), undefined);
+  assert.equal(dialogs, 1);
+  assert.equal(lastRec().judge.reason, "judge failed: ECONNREFUSED");
+
+  // no polaris provider (personal Macs), or no key: no judge, no request, the dialog as before
+  const before = requests.length;
+  registry = false;
+  assert.equal(await bash("rm fourth.txt"), undefined);
+  assert.equal(dialogs, 1);
+  assert.equal(lastRec().judge, undefined);
+  registry = true; authOk = false;
+  assert.equal(await bash("rm fifth.txt"), undefined);
+  assert.equal(dialogs, 1);
+  authOk = true;
+  assert.equal(requests.length, before, "no judge request without a provider or key");
+
+  // never consulted for a silent deny, or while frozen after the user's no
+  reply = () => ({ decision: "allow", reason: "x" });
+  assert.equal((await bash("git rebase main")).block, true);
+  assert.equal(requests.length, before, "a silent deny never reaches the judge");
+  reply = () => ({ decision: "ask", reason: "unsure" });
+  answerYes = false;
+  assert.equal((await bash("rm sixth.txt")).block, true);
+  const sessFrozen = `sess-judge${n}`;
+  reply = () => ({ decision: "allow", reason: "x" });
+  const asked = requests.length;
+  const frozenRes = await handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm seventh.txt" } },
+    { ...judgeCtx(), sessionManager: { getSessionId: () => sessFrozen, getBranch: () => [] } });
+  assert.equal(frozenRes.block, true);
+  assert.equal(requests.length, asked, "a frozen session never reaches the judge");
+  answerYes = true;
+
+  // MCP prompts: allow skips the dialog and the adapter's approval for the same call
+  policyTable.test_judge_tool = { rule: "test-judge", action: "prompt", reason: "test judge tool" };
+  n++; dialogs = 0;
+  assert.equal(await handler({ toolName: "mcp", toolCallId: "tj", input: { tool: "test_judge_tool", args: { summary: "A" } } }, judgeCtx()), undefined);
+  assert.equal(dialogs, 0);
+  const mrec = lastRec();
+  assert.deepEqual([mrec.rules, mrec.answer, mrec.auto, mrec.judge.decision], [["test-judge"], "allow", true, "allow"]);
+  assert.ok(requests.at(-1).body.messages[0].content.includes('test_judge_tool {"summary":"A"}'));
+  reply = () => ({ decision: "ask", reason: "a second batch" });
+  n++; dialogs = 0;
+  assert.equal(await handler({ toolName: "mcp", toolCallId: "tj", input: { tool: "test_judge_tool", args: { summary: "B" } } }, judgeCtx()), undefined);
+  assert.equal(dialogs, 1);
+  assert.match(dialogText, /judge \(\d+ ms\): a second batch/);
+  assert.deepEqual([lastRec().auto, lastRec().judge.decision], [false, "ask"]);
+  delete policyTable.test_judge_tool;
+
+  globalThis.fetch = realFetch;
+}
+console.log("pi-guard judge: ok");
+
 // a message that opens with stop, halt or shut up is a stop, whatever follows
 for (const t of ["stop", "Stop.", "STOP!", "  stop now ", "stop everything", "halt", "shut up", "Shut  up!!",
   "stop the server and restart it", "stop, you're editing the wrong file", "Stop! what are you doing",

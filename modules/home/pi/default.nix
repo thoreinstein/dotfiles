@@ -7,6 +7,15 @@ let
   # Installed on every host, ticket workflow skills included. Skills that stay
   # machine-local are files in ~/.pi/agent/skills/, not in this repo.
   skills = [ "adversarial-review" "ci-fix" "comment-best-practices" "compound" "create-ticket" "docs-review" "how-to-write-a-sentence" "plan-review" "pr-comments" "pr-review" "ticket-implement" "ticket-plan" "ticket-pr" "wrap-up" ];
+
+  # pi-guard imports ./judge.ts, so both go in one folder extension; its package.json names
+  # the entry file, and judge.ts is not loaded as an extension of its own.
+  piGuard = pkgs.runCommand "pi-guard-extension" { } ''
+    mkdir $out
+    cp ${./pi-guard.ts} $out/pi-guard.ts
+    cp ${./judge.ts} $out/judge.ts
+    echo '{"name":"pi-guard","private":true,"pi":{"extensions":["./pi-guard.ts"]}}' > $out/package.json
+  '';
 in
 {
   programs.pi-coding-agent = {
@@ -92,7 +101,7 @@ in
       ".pi/agent/extensions/agent-resume.ts".source = ./agent-resume.ts;
       ".pi/agent/extensions/pi-claims.ts".source = ./pi-claims.ts;
       ".pi/agent/extensions/pi-doctor.ts".source = ./pi-doctor.ts;
-      ".pi/agent/extensions/pi-guard.ts".source = ./pi-guard.ts;
+      ".pi/agent/extensions/pi-guard".source = piGuard;
       ".pi/agent/extensions/pi-notify.ts".source = ./pi-notify.ts;
       ".pi/agent/extensions/recall.ts".source = ./recall.ts;
     };
