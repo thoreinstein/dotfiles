@@ -167,8 +167,8 @@ assert.deepEqual(rules("echo api.firehydrant.io"), []);
 console.log("pi-guard mcp-bypass: ok");
 
 // the handler denies without prompting and logs host, path, method and session
-let handler;
-guard({ on: (event, fn) => { if (event === "tool_call") handler = fn; } });
+let handler, inputHandler;
+guard({ on: (event, fn) => { if (event === "tool_call") handler = fn; if (event === "input") inputHandler = fn; } });
 const ctx = {
   hasUI: true,
   ui: { confirm: () => { throw new Error("mcp-bypass must not prompt"); } },
@@ -689,7 +689,7 @@ console.log("pi-guard hard deny logged auto: ok");
   let reply = () => ({ decision: "allow", reason: "the user asked for it" });
   globalThis.fetch = async (url, init) => {
     requests.push({ url, headers: init.headers, body: JSON.parse(init.body) });
-    const r = reply();
+    const r = await reply();
     if (r instanceof Error) throw r;
     return { ok: true, json: async () => ({ content: [{ type: "text", text: JSON.stringify(r) }] }) };
   };
@@ -721,9 +721,10 @@ console.log("pi-guard hard deny logged auto: ok");
   const req = requests.at(-1);
   assert.equal(req.url, "https://gw.example/v1/messages");
   assert.deepEqual([req.headers.authorization, req.headers["x-extra"], req.body.model], ["Bearer k-test", "1", "anthropic.Claude.Haiku"]);
-  assert.ok(req.body.messages[0].content.includes("User's last message:\nyes, delete notes.txt"));
-  assert.ok(req.body.messages[0].content.includes("Agent, with this call:\nDeleting it."));
-  assert.match(req.body.messages[0].content, /pi-guard rule rm: [^\n]+\nbash \{"command":"rm notes\.txt"\}/);
+  const sent = JSON.parse(req.body.messages[0].content);
+  assert.deepEqual([sent.user_messages, sent.agent_text_with_call, sent.call.rule, sent.call.tool, sent.call.args],
+    [["yes, delete notes.txt"], "Deleting it.", "rm", "bash", { command: "rm notes.txt" }]);
+  assert.equal(typeof sent.call.rule_reason, "string");
 
   // ask: the dialog shows, with the judge's reason; the user's answer is logged manual
   reply = () => ({ decision: "ask", reason: "not requested" });
@@ -766,6 +767,40 @@ console.log("pi-guard hard deny logged auto: ok");
   assert.equal(requests.length, asked, "a frozen session never reaches the judge");
   answerYes = true;
 
+  // a stop or a no that arrives while the judge thinks beats its allow
+  for (const [say, reasonRe] of [["stop", /user said stop/], ["no", /said no/]]) {
+    n++; dialogs = 0;
+    const sessRace = `sess-judge${n}`;
+    let release;
+    reply = () => new Promise((r) => { release = () => r({ decision: "allow", reason: "x" }); });
+    const sentBefore = requests.length;
+    const pending = handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm race.txt" } }, judgeCtx());
+    while (requests.length === sentBefore) await new Promise((r) => setImmediate(r));
+    // the judge request is in flight; now the user acts
+    if (say === "stop") await inputHandler({ text: "stop", source: "interactive" }, judgeCtx());
+    else {
+      reply = () => ({ decision: "ask", reason: "unsure" });
+      answerYes = false;
+      await handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm other-race.txt" } }, judgeCtx());
+      answerYes = true;
+    }
+    release();
+    const raced = await pending;
+    assert.equal(raced?.block, true, `${say} during the judge`);
+    assert.match(raced.reason, reasonRe);
+    const rec = guardLog().filter((e) => e.session_id === sessRace && e.args?.command === "rm race.txt").at(-1);
+    assert.deepEqual([rec.answer, rec.auto, rec.judge.decision], ["deny", true, "allow"]);
+  }
+
+  // the judge hears pi-guard's own count of calls this turn, which includes a running script's calls
+  n++; dialogs = 0;
+  reply = () => ({ decision: "allow", reason: "x" });
+  for (let i = 0; i < 3; i++) await handler({ toolName: "read", toolCallId: `r${i}`, input: { path: "a" } }, judgeCtx());
+  await handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm counted.txt" } }, judgeCtx());
+  // the transcript shows none of them (the call's own message is left out); the guard counted the
+  // three reads plus the fixture's earlier call it saw when the session first appeared
+  assert.equal(JSON.parse(requests.at(-1).body.messages[0].content).prior_calls.total, 4);
+
   // MCP prompts: allow skips the dialog and the adapter's approval for the same call
   policyTable.test_judge_tool = { rule: "test-judge", action: "prompt", reason: "test judge tool" };
   n++; dialogs = 0;
@@ -773,7 +808,7 @@ console.log("pi-guard hard deny logged auto: ok");
   assert.equal(dialogs, 0);
   const mrec = lastRec();
   assert.deepEqual([mrec.rules, mrec.answer, mrec.auto, mrec.judge.decision], [["test-judge"], "allow", true, "allow"]);
-  assert.ok(requests.at(-1).body.messages[0].content.includes('test_judge_tool {"summary":"A"}'));
+  assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).call.args, { summary: "A" });
   reply = () => ({ decision: "ask", reason: "a second batch" });
   n++; dialogs = 0;
   assert.equal(await handler({ toolName: "mcp", toolCallId: "tj", input: { tool: "test_judge_tool", args: { summary: "B" } } }, judgeCtx()), undefined);

@@ -1002,14 +1002,18 @@ export function agentMessage(branch, toolCallId, parentToolCallId) {
 // anything else shows the dialog as before. It needs pi's polaris provider, so it only runs on
 // the work Mac; elsewhere it returns null and every dialog shows. Never throws.
 export const JUDGE_MODEL = { provider: "polaris", id: "anthropic.Claude.Haiku" };
-async function askJudge(ctx, { rule, reason, tool, args, toolCallId, parentToolCallId }) {
+// turnCalls is pi-guard's own count of calls since the user's message: it includes calls a running
+// script made, which are not in the transcript yet.
+async function askJudge(ctx, { rule, reason, tool, args, toolCallId, parentToolCallId, turnCalls = 0 }) {
   try {
     const model = ctx?.modelRegistry?.find?.(JUDGE_MODEL.provider, JUDGE_MODEL.id);
     if (!model) return null;
     const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
     if (!auth?.ok || !auth.apiKey) return null;
     const branch = ctx.sessionManager.getBranch();
-    const input = { rule, reason, call: { tool, args }, agentMessage: agentMessage(branch, toolCallId, parentToolCallId), ...judgeContext(branch) };
+    const seen = judgeContext(branch, parentToolCallId ?? toolCallId);
+    const input = { rule, reason, call: { tool, args }, agentMessage: agentMessage(branch, toolCallId, parentToolCallId),
+      ...seen, priorTotal: Math.max(seen.priorTotal, turnCalls) };
     return await judge(input, messagesModel({ baseUrl: auth.baseUrl ?? model.baseUrl, apiKey: auth.apiKey, headers: auth.headers, model: model.id }));
   } catch (err) {
     return { decision: "ask", reason: `judge failed: ${err?.message ?? err}`, ms: 0 };
@@ -1081,8 +1085,12 @@ export default function (pi: ExtensionAPI) {
     else if (stateOf(entry.session_id) === "denied") [answer, reason] = ["deny", FROZEN];
     else if (!ctx?.hasUI) [answer, reason] = ["deny", "Denied by pi-guard: this MCP call needs confirmation and no UI is available."];
     else if ((verdict = await askJudge(ctx, { rule: policy.rule, reason: policy.reason, tool: policy.tool, args: call.args,
-      toolCallId: call.toolCallId, parentToolCallId: call.parentToolCallId }))?.decision === "allow") answer = "allow";
-    else {
+      toolCallId: call.toolCallId, parentToolCallId: call.parentToolCallId,
+      turnCalls: entry.context?.turn_tool_calls?.length ?? 0 }))?.decision === "allow") {
+      // A stop or a no can arrive while the judge thinks; either beats its allow.
+      const now = stateOf(entry.session_id);
+      [answer, reason] = now === "stopped" ? ["deny", STOPPED] : now === "denied" ? ["deny", FROZEN] : ["allow"];
+    } else {
       prompted = true;
       const ok = await ctx.ui.confirm("pi-guard", `${policy.reason ?? policy.rule}\n\n${policy.tool} ${JSON.stringify(call.args)}${judgeNote(verdict)}`);
       [answer, reason] = [ok ? "allow" : "deny", "Denied by user via pi-guard."];
@@ -1316,8 +1324,11 @@ export default function (pi: ExtensionAPI) {
       answer = "deny";
       reason = "Denied by pi-guard: this command needs confirmation and no UI is available.";
     } else if ((verdict = await askJudge(ctx, { rule: rules.join(", "), reason: hits.map(([, why]) => why).join("; "),
-      tool: event.toolName, args: event.input, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId }))?.decision === "allow") {
-      answer = "allow";
+      tool: event.toolName, args: event.input, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId,
+      turnCalls: context.turn_tool_calls?.length ?? 0 }))?.decision === "allow") {
+      // A stop or a no can arrive while the judge thinks; either beats its allow.
+      const now = stateOf(sid);
+      [answer, reason] = now === "stopped" ? ["deny", STOPPED] : now === "denied" ? ["deny", FROZEN] : ["allow"];
     } else if (grant) {
       const yes = "Yes", always = `Yes, and allow ${grant.label} for the rest of this session`;
       prompted = true;
