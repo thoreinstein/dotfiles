@@ -858,12 +858,46 @@ console.log("pi-guard hard deny logged auto: ok");
     assert.deepEqual(p.prior_calls.last.filter((c) => c.startsWith("test_judge_tool")),
       ["S1", "S2"].slice(0, i).map((x) => `test_judge_tool {"summary":"${x}"}`));
   }
+  // a call the script makes in between (here a bash command) does not start the count again, and
+  // is judged with the script's batch so far
+  const sessScript = `sess-judge${n}`;
+  await handler({ toolName: "bash", toolCallId: "nested-1", parentToolCallId: "script-1", input: { command: "rm between.txt" } }, judgeCtx());
+  const nestedSent = JSON.parse(requests.at(-1).body.messages[0].content);
+  assert.equal(nestedSent.call.args.command, "rm between.txt");
+  assert.equal(nestedSent.prior_calls.last.filter((c) => c.startsWith("test_judge_tool")).length, 3);
+  assert.equal(await fromScript("S3b"), "allow_once");
+  assert.equal(JSON.parse(requests.at(-1).body.messages[0].content).prior_calls.last.filter((c) => c.startsWith("test_judge_tool")).length, 3);
+  assert.equal(sessScript, `sess-judge${n}`);
+  // a stop between the adapter's request and its decision: denied, and the judge is never asked
+  {
+    let claimed = null;
+    approvalHandler({ serverName: "x", prefixedToolName: "test_judge_tool", args: { summary: "late" }, origin: "script", claim: (h) => { claimed = h; return true; } });
+    const sent = requests.length;
+    await inputHandler({ text: "stop", source: "interactive" }, judgeCtx());
+    assert.equal(await claimed(), "deny");
+    assert.equal(requests.length, sent, "no judge request after a stop");
+  }
   // a new user message starts the count again
+  n++;
   await inputHandler({ text: "now three more", source: "interactive" }, judgeCtx());
   await handler({ toolName: "codemode", toolCallId: "script-2", input: { code: "..." } }, judgeCtx());
   await fromScript("S4");
   assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).prior_calls.last.filter((c) => c.startsWith("test_judge_tool")), []);
   assert.equal(dialogs, 0);
+
+  // a message pi has queued but not yet put in the transcript still reaches the judge as the newest
+  n++; dialogs = 0;
+  reply = () => ({ decision: "ask", reason: "x" });
+  await inputHandler({ text: "don't delete anything else", source: "interactive" }, judgeCtx());
+  await handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm queued.txt" } }, judgeCtx());
+  assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).user_messages, ["yes, delete notes.txt", "don't delete anything else"]);
+  // once it is in the transcript, it is not added twice
+  const delivered = () => ({ ...judgeCtx(), sessionManager: { getSessionId: () => `sess-judge${n}`, getBranch: () => [
+    ...judgeCtx().sessionManager.getBranch(),
+    { type: "message", timestamp: new Date().toISOString(), message: { role: "user", content: "don't delete anything else" } },
+  ] } });
+  await handler({ toolName: "bash", toolCallId: "tj", input: { command: "rm queued2.txt" } }, delivered());
+  assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).user_messages, ["yes, delete notes.txt", "don't delete anything else"]);
   delete policyTable.test_judge_tool;
 
   globalThis.fetch = realFetch;
