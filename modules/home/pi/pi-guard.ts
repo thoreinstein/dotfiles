@@ -1078,6 +1078,8 @@ export default function (pi: ExtensionAPI) {
   // Messages the user sent that may not be in the transcript yet (pi queues a message typed
   // mid-run): session -> [{ text, at }]. Each user entry written after a message was typed clears
   // one: the one with the same text, else the oldest (a skill or template expands the text).
+  // pi delivers in order, so a match also clears everything typed before it: those messages were
+  // delivered already or withdrawn, and a withdrawn one must not reach the judge.
   const pendingInput = new Map();
   const consumed = new Map();
   function undelivered(sid, branch) {
@@ -1091,7 +1093,7 @@ export default function (pi: ExtensionAPI) {
       const text = userText(e).trim();
       let i = left.findIndex((p) => at >= p.at && text === p.text);
       if (i < 0) i = left.findIndex((p) => at >= p.at);
-      if (i >= 0) { left.splice(i, 1); used.add(key); }
+      if (i >= 0) { left.splice(0, i + 1); used.add(key); }
     });
     pendingInput.set(sid, left);
     return left.map((p) => p.text);

@@ -913,6 +913,17 @@ console.log("pi-guard hard deny logged auto: ok");
   await inputHandler({ text: "second change", source: "interactive" }, withUsers());
   await handler({ toolName: "bash", toolCallId: "tq", input: { command: "rm q1.txt" } }, withUsers("first change"));
   assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).user_messages, ["first change", "second change"]);
+  // a queued message withdrawn before delivery: once a later one arrives, the withdrawn one is gone
+  n++;
+  const sessW = `sess-judge${n}`;
+  const withW = (...texts) => ({ ...judgeCtx(), sessionManager: { getSessionId: () => sessW, getBranch: () => [
+    { type: "message", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content: "now look at the logs" } },
+    ...texts.map((t, i) => ({ type: "message", id: `w${i}`, timestamp: new Date(Date.now() + 1000).toISOString(), message: { role: "user", content: t } })),
+  ] } });
+  await inputHandler({ text: "yes, go ahead", source: "interactive" }, withW());
+  await inputHandler({ text: "just read the logs", source: "interactive" }, withW());
+  await handler({ toolName: "bash", toolCallId: "tw", input: { command: "rm w1.txt" } }, withW("just read the logs"));
+  assert.deepEqual(JSON.parse(requests.at(-1).body.messages[0].content).user_messages, ["now look at the logs", "just read the logs"]);
   // a short queued message is not mistaken for one already sent because an older message contains it
   n++;
   const sessShort = `sess-judge${n}`;
