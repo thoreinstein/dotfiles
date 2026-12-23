@@ -23,13 +23,16 @@ in
     # remote exa URL from programs.mcp.servers.
     # agy launches servers with a minimal PATH, so the bare `codegraph` and
     # `npx` (which needs node) from mcp.json get profile paths here.
-    mcpServers = lib.getAttrs [ "codegraph" "obsidian-mcp" ] config.mcpServers // {
+    mcpServers = lib.getAttrs [ "codegraph" "obsidian-mcp" "stitch" ] config.mcpServers // {
       codegraph = config.mcpServers.codegraph // {
         command = "${userBin}/codegraph";
         env.PATH = "${userBin}:/usr/bin:/bin";
       };
       obsidian-mcp = config.mcpServers.obsidian-mcp // {
         command = "${userBin}/npx";
+        env.PATH = "${userBin}:/usr/bin:/bin";
+      };
+      stitch = config.mcpServers.stitch // {
         env.PATH = "${userBin}:/usr/bin:/bin";
       };
     };

@@ -19,6 +19,12 @@ let
   # npx installs a github: package on first launch (clone + npm install + build).
   # That can outlast pi's 60s MCP startup timeout, so install it at switch time.
   obsidianMcpSpec = lib.last shared."obsidian-mcp".args;
+  # Stitch takes its API key as a header. mcp-remote bridges it to stdio and reads the key
+  # from the sops file at launch, so the key is in no config file and no env var.
+  stitchArgs = [
+    "-c"
+    ''exec npx -y mcp-remote@0.19.1 https://stitch.googleapis.com/mcp --header "X-Goog-Api-Key:$(cat ${config.sops.secrets.stitch_api_key.path})"''
+  ];
 in
 {
   options.mcpServers = lib.mkOption {
@@ -27,7 +33,15 @@ in
   };
 
   config = {
-    mcpServers = shared;
+    sops.secrets.stitch_api_key = { };
+
+    mcpServers = shared // {
+      stitch = {
+        type = "stdio";
+        command = "bash";
+        args = stitchArgs;
+      };
+    };
 
     programs.mcp = {
       enable = true;
@@ -96,7 +110,10 @@ in
                 pkgs.git
               ]
             }:/usr/bin:/bin" \
-            '{"obsidian-mcp": {command: $cmd, args: ["-y", $spec], env: {PATH: $path}}}')
+            --arg bash "${pkgs.bash}/bin/bash" \
+            --argjson stitchArgs ${lib.escapeShellArg (builtins.toJSON stitchArgs)} \
+            '{"obsidian-mcp": {command: $cmd, args: ["-y", $spec], env: {PATH: $path}},
+              stitch: {command: $bash, args: $stitchArgs, env: {PATH: $path}}}')
           tmp=$(mktemp "$(dirname "$cfg")/.claude_desktop_config.XXXXXX")
           # mealie, ynab and kroger are claude.ai connectors now; drop the old stdio entries a previous switch wrote.
           if [ -n "$entries" ] && ${pkgs.jq}/bin/jq --argjson e "$entries" '.mcpServers += $e | del(.mcpServers.mealie, .mcpServers.ynab, .mcpServers.kroger)' "$cfg" > "$tmp" && [ -s "$tmp" ]; then
