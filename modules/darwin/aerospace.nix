@@ -17,6 +17,7 @@ let
     { ws = "S"; app = "com.tinyspeck.slackmacgap"; }
     { ws = "T"; app = "com.mitchellh.ghostty"; }
     { ws = "C"; app = "com.anthropic.claudefordesktop"; }
+    { ws = "A"; app = "com.google.GeminiMacOS"; }
     { ws = "M"; app = "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod"; } # YouTube Music
     { ws = "V"; app = "md.obsidian"; }
   ];
