@@ -10,7 +10,7 @@ let
     MEALIE_API_TOKEN=$(cat ${config.sops.secrets.mealie_token.path})
     export MEALIE_API_TOKEN
     export MEALIE_BASE_URL=http://127.0.0.1:9925
-    exec ${pkgs.uv}/bin/uvx --from git+https://github.com/thoreinstein/mcp-mealie@685c88db58c32126e098c4c6d861fe7231566a23 \
+    exec ${pkgs.uv}/bin/uvx --from git+https://github.com/thoreinstein/mcp-mealie@0c948c4ae7b87b146f9df3d160e1980fe0561a82 \
       mcp-mealie --http --port 9930 --allowed-host recipes-mcp.myerslabs.dev
   '';
 
