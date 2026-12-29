@@ -15,6 +15,7 @@
     ./fd.nix
     ./git.nix
     ./ghostty.nix
+    ./go.nix
     ./gpg.nix
     ./nixvim
     ./pi

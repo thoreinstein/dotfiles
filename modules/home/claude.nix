@@ -14,7 +14,9 @@ in
   # telemetry endpoint.
   home = {
     packages = [
-      pkgs.codegraph
+      # Temporary: codegraph 1.6.7 refuses to start on nixpkgs' default Node 26. Drop the
+      # override once `codegraph --version` runs without it.
+      (pkgs.codegraph.override { nodejs-slim = pkgs.nodejs-slim_24; })
       pkgs.rtk
     ];
     sessionVariables = {
