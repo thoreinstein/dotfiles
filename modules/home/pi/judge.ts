@@ -136,7 +136,8 @@ export function messagesModel({ baseUrl, apiKey, model, headers = {}, maxTokens 
     const res = await fetch(`${baseUrl.replace(/\/$/, "")}/v1/messages`, {
       method: "POST",
       signal,
-      headers: { ...headers, "content-type": "application/json", "anthropic-version": "2023-06-01", authorization: `Bearer ${apiKey}` },
+      // Lowercased first: pi's Authorization next to this authorization would be sent as one joined value.
+      headers: { ...Object.fromEntries(new Headers(headers)), "content-type": "application/json", "anthropic-version": "2023-06-01", authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

@@ -126,8 +126,9 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 // messagesModel sends a bearer token, pi's extra headers, the model and both prompts, with room
-// for Haiku's thinking block before the answer (200 tokens left no answer at all)
-const reply = await messagesModel({ baseUrl: `${base}/`, apiKey: "k1", model: "m1", headers: { "x-extra": "1" } })("sys", JSON.stringify({ user_messages: ["yes do it"] }), undefined);
+// for Haiku's thinking block before the answer (200 tokens left no answer at all). pi's headers
+// already hold Authorization when the provider sets authHeader: it must not be sent twice.
+const reply = await messagesModel({ baseUrl: `${base}/`, apiKey: "k1", model: "m1", headers: { Authorization: "Bearer k1", "x-extra": "1" } })("sys", JSON.stringify({ user_messages: ["yes do it"] }), undefined);
 assert.equal(JSON.parse(reply).decision, "allow");
 assert.deepEqual([seen[0].auth, seen[0].extra, seen[0].path, seen[0].model, seen[0].system], ["Bearer k1", "1", "/v1/messages", "m1", "sys"]);
 assert.ok(seen[0].maxTokens >= 2000, `max_tokens ${seen[0].maxTokens}`);
