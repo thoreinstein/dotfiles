@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 {
   programs.gpg = {
     enable = true;
@@ -29,6 +29,12 @@
     defaultCacheTtl = 60;
     maxCacheTtl = 120;
   };
+
+  # A running agent keeps its old pinentry path, which breaks once that path is
+  # garbage-collected ("No pinentry").
+  home.file."${config.programs.gpg.homedir}/gpg-agent.conf".onChange = ''
+    ${config.programs.gpg.package}/bin/gpgconf --reload gpg-agent || true
+  '';
 
   home.packages = with pkgs; [
     yubikey-manager

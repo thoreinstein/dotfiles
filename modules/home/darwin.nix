@@ -22,6 +22,10 @@
 
   services.gpg-agent.pinentry.package = pkgs.pinentry_mac;
 
+  # `gpg-agent --supervised` needs systemd's LISTEN_FDS, which launchd doesn't set, so
+  # home-manager's job crash-loops. gpg and the zsh integration start the agent on demand.
+  launchd.agents.gpg-agent.enable = lib.mkForce false;
+
   programs = {
     # Installed via Homebrew (modules/darwin/homebrew.nix), which isn't on
     # non-interactive PATH.
