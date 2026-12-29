@@ -1,7 +1,6 @@
 { pkgs, ... }:
 {
-  # Go tools that used to be `go install`ed by hand. Go itself comes from each
-  # project (mise or a devShell), and wb is built from the workbench checkout.
+  # Go tools that used to be `go install`ed by hand.
   home.packages = with pkgs; [
     buf
     cobra-cli

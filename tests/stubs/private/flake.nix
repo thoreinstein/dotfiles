@@ -1,5 +1,6 @@
-# Stands in for the private inputs (crate, office-daemon) in CI, which has no
-# access to those repos. Each package is an empty command with the real name.
+# Stands in for the private inputs (crate, office-daemon, workbench) in CI, which
+# has no access to those repos. Each package is an empty command with the real
+# name, except default, which crate and workbench share.
 {
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 

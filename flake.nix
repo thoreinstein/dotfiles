@@ -41,6 +41,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # wb, the ticket-to-worktree CLI. Private repo: fetched over SSH like
+    # office-daemon.
+    workbench = {
+      url = "git+ssh://git@github.com/thoreinstein/workbench";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Quality Control
     git-hooks = {
       url = "github:cachix/git-hooks.nix";

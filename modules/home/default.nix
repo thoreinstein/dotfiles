@@ -24,6 +24,7 @@
     ./ssh.nix
     ./starship.nix
     ./tmux.nix
+    ./wb.nix
     ./zoxide.nix
     ./zsh.nix
   ];
