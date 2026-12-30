@@ -103,11 +103,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798514847,
-        "narHash": "sha256-3JEi7V0iguDOFAt252uRymEme2RdtOt9zOkLywt3ktw=",
+        "lastModified": 1798625128,
+        "narHash": "sha256-UJsOFe6Ii5MK8bjpIAvvWugGlc5MQIulBgBoJhVvVmI=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "eb92f53d53ba13dfb5066c8441e845a808005fd5",
+        "rev": "92be9b8251824b857fdc27ace1b413b00a3a53d3",
         "type": "github"
       },
       "original": {
@@ -267,11 +267,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798548004,
-        "narHash": "sha256-39XG0gGzf62LwmNj5c7ZRBVnSjIO24SAK+kyKRslUFo=",
+        "lastModified": 1798548485,
+        "narHash": "sha256-A2HsrNhcnzBfmcTCE7eygrYxnQlzx8I35WIYc/vFIiA=",
         "ref": "refs/heads/main",
-        "rev": "26f8a4ddc702e495a52866563fba207f1f3e3163",
-        "revCount": 78,
+        "rev": "db4eab7ea600db56510b89cb255556553deea6c0",
+        "revCount": 79,
         "type": "git",
         "url": "ssh://git@github.com/thoreinstein/workbench"
       },
