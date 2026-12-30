@@ -117,7 +117,10 @@ let
 in
 {
   # Everything only the work machine needs. Lists and attrs merge into the shared modules.
-  imports = [ ./engram-vault-sync.nix ];
+  imports = [
+    ./engram-vault-sync.nix
+    ./pi
+  ];
 
   home = {
     packages = with pkgs; [

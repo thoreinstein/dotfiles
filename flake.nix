@@ -224,13 +224,19 @@
                   hm = self.darwinConfigurations.${host}.config.home-manager.users.${user};
                 in
                 hm.home.file."${hm.programs.pi-coding-agent.configDir}/${name}".source;
+              # Hosts that run pi, plus any with goldens: turning pi off on one of
+              # those still fails the check.
+              piHosts = nixpkgs.lib.filterAttrs
+                (host: user: builtins.pathExists (./tests/pi + "/${host}")
+                || self.darwinConfigurations.${host}.config.home-manager.users.${user}.programs.pi-coding-agent.enable)
+                hosts;
               comparisons = nixpkgs.lib.concatStrings (nixpkgs.lib.mapAttrsToList
                 (host: user: nixpkgs.lib.concatMapStrings
                   (name: ''
                     compare ${./tests/pi + "/${host}/${name}"} ${piFile host user name} "${host} ${name}"
                   '')
                   [ "settings.json" "models.json" "AGENTS.md" ])
-                hosts);
+                piHosts);
             in
             pkgs.runCommand "pi-config-golden" { } ''
                 fail=0

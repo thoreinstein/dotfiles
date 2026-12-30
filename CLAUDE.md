@@ -26,7 +26,7 @@ Verification loop for any change: `make check` → `make build` → `make switch
 - `modules/home/darwin.nix` — Mac-only home config (Raycast, launchd agents, Homebrew paths, pinentry_mac), imported by `mkDarwinHost`. Keep `modules/home/default.nix` and its imports portable: they must evaluate on Linux.
 - `modules/home/linux.nix` — the Linux counterpart (Obsidian, pinentry-qt, git credentials), imported by `chicago`.
 - `modules/home/nixvim/` — Neovim config split across 16 submodules (lsp, completion, formatting, treesitter, keymaps, ui, …). Add Neovim features here, not in a monolith.
-- `modules/home/work.nix` — everything work-only (Polaris, work MCP servers and plugins, gcloud, k9s, gauth). Personal config goes in shared modules; work config goes here, with no host flags.
+- `modules/home/work.nix` — everything work-only (pi, Polaris, work MCP servers and plugins, gcloud, k9s, gauth). Personal config goes in shared modules; work config goes here, with no host flags.
 - `modules/home/personal.nix` — personal machines only: the claude.ai Engram connector's permissions. Everything for the local engram is in `work.nix`, except the Homebrew formula in `hosts/darwin/mac-1QFL40HG.nix`.
 - `hosts/<hostname>.nix` — per-host home-manager overrides. `mac-1QFL40HG.nix` carries `omlx` and imports `work.nix`.
 - `hosts/darwin/<hostname>.nix` — optional per-host nix-darwin config, imported by `mkDarwinHost` when present. `Jims-Mac-mini.nix` enables AdGuard Home (`modules/darwin/adguardhome.nix`, a launchd root daemon; web password hash from the sops secret `adguard_password_hash`) and never-sleep power settings.

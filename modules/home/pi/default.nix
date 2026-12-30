@@ -4,7 +4,18 @@ let
   # (cat -> bat, ls -> eza) stay out: they change output the agent parses.
   agentAliases = lib.getAttrs [ "k" "tf" "tg" ] config.programs.zsh.shellAliases;
 
-  # Installed on every host, ticket workflow skills included. Skills that stay
+  # pi keeps MCP tools inside codemode by default; direct exposure declares
+  # codegraph_explore beside read/bash (as mcp__codegraph__codegraph_explore)
+  # so pi actually reaches for it.
+  piMcpJson = builtins.toJSON {
+    mcpServers = config.mcpServers // {
+      codegraph = config.mcpServers.codegraph // {
+        toolExposure.codegraph_explore = "direct";
+      };
+    };
+  };
+
+  # Installed wherever pi is, ticket workflow skills included. Skills that stay
   # machine-local are files in ~/.pi/agent/skills/, not in this repo.
   skills = [ "adversarial-review" "ci-fix" "comment-best-practices" "compound" "create-ticket" "docs-review" "how-to-write-a-sentence" "plan-review" "pr-comments" "pr-review" "ticket-implement" "ticket-plan" "ticket-pr" "wrap-up" ];
 
@@ -88,6 +99,8 @@ in
     sessionVariables = {
       PI_BG_FEATURES = "process";
       PI_BG_DISABLE_UPDATE_CHECK = "1";
+      PI_MEMORY_SNAPSHOT = "per-turn";
+      PI_MEMORY_SUMMARIZE_TRANSITIONS = "1";
     };
 
     file = lib.genAttrs' skills
@@ -96,6 +109,8 @@ in
       ".pi/agent/bash_aliases".text = lib.concatStrings (
         lib.mapAttrsToList (n: v: "alias ${n}=${lib.escapeShellArg v}\n") agentAliases
       );
+      # pi >= 0.99 reads native MCP config from here
+      ".pi/agent/mcp.json".text = piMcpJson;
       ".pi/agent/APPEND_SYSTEM.md".source = ./APPEND_SYSTEM.md;
       ".pi/agent/extensions/agent-resume.ts".source = ./agent-resume.ts;
       ".pi/agent/extensions/pi-claims.ts".source = ./pi-claims.ts;

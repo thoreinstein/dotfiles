@@ -24,6 +24,9 @@ hosts=$(nix eval --raw .#darwinConfigurations --apply \
   'cs: builtins.concatStringsSep "\n" (builtins.attrValues (builtins.mapAttrs (h: c: "${h}:${c.config.system.primaryUser}") cs))')
 
 while IFS=: read -r host user; do
+  # Only the work Mac runs pi.
+  on=$(nix eval --json ".#darwinConfigurations.$host.config.home-manager.users.$user.programs.pi-coding-agent.enable")
+  [ "$on" = true ] || continue
   mkdir -p "tests/pi/$host"
   for a in settings models; do
     nix eval --json ".#darwinConfigurations.$host.config.home-manager.users.$user.programs.pi-coding-agent.$a" |

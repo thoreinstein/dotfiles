@@ -29,7 +29,6 @@
     "polaris/anthropic.Polaris.Model.Smart.Medium": "medium"
   },
   "packages": [
-    "npm:gentle-engram",
     "git:github.com/apmantza/pi-lens",
     "git:github.com/ibragim-bad/evals-from-sessions",
     "git:github.com/thoreinstein/pi-obsidian",
@@ -41,7 +40,8 @@
     "npm:pi-ci-status",
     "npm:pi-rewind",
     "npm:pi-rtk-optimizer",
-    "npm:pi-split-view"
+    "npm:pi-split-view",
+    "npm:gentle-engram"
   ],
   "quietStartup": true,
   "shellCommandPrefix": "shopt -s expand_aliases\nsource ~/.pi/agent/bash_aliases\ncd() { builtin cd \"$@\" && eval \"$(direnv export bash 2>/dev/null)\"; }\neval \"$(direnv export bash 2>/dev/null)\"",

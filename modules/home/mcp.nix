@@ -6,16 +6,6 @@
 let
   shared = (builtins.fromJSON (builtins.readFile ./mcp.json)).mcpServers;
   mcpJson = builtins.toJSON { inherit (config) mcpServers; };
-  # pi keeps MCP tools inside codemode by default; direct exposure declares
-  # codegraph_explore beside read/bash (as mcp__codegraph__codegraph_explore)
-  # so pi actually reaches for it.
-  piMcpJson = builtins.toJSON {
-    mcpServers = config.mcpServers // {
-      codegraph = config.mcpServers.codegraph // {
-        toolExposure.codegraph_explore = "direct";
-      };
-    };
-  };
   # npx installs a github: package on first launch (clone + npm install + build).
   # That can outlast pi's 60s MCP startup timeout, so install it at switch time.
   obsidianMcpSpec = lib.last shared."obsidian-mcp".args;
@@ -67,11 +57,7 @@ in
     };
 
     home = {
-      file = {
-        ".mcp.json".text = mcpJson;
-        # pi >= 0.99 reads native MCP config from here
-        ".pi/agent/mcp.json".text = piMcpJson;
-      };
+      file.".mcp.json".text = mcpJson;
 
       # The install also tells recall where obsidian-mcp's entry point landed (bin/recall reads
       # ~/.local/state/recall/obsidian-mcp), so recall runs it directly instead of through npx.

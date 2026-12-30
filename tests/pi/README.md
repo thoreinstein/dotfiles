@@ -1,6 +1,6 @@
 # pi config golden files
 
-Snapshots of each host's merged `programs.pi-coding-agent.settings`, `.models`, and the
+Snapshots, for each host that runs pi (only the work Mac today), of the merged `programs.pi-coding-agent.settings`, `.models`, and the
 `AGENTS.md` that the module deploys, asserted by `checks.aarch64-darwin.pi-config` in
 `flake.nix`. Local `make check` runs it
 (`nix flake check` picks up every `checks.<system>` for the current system), so an edit to
