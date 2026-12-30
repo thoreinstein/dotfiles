@@ -1,1 +1,3 @@
-_: { }
+{
+  imports = [ ../modules/home/personal.nix ];
+}

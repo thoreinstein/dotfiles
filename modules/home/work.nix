@@ -117,6 +117,8 @@ let
 in
 {
   # Everything only the work machine needs. Lists and attrs merge into the shared modules.
+  imports = [ ./engram-vault-sync.nix ];
+
   home = {
     packages = with pkgs; [
       codefresh
@@ -201,6 +203,14 @@ in
   };
 
   programs = {
+    # Installed via Homebrew (hosts/darwin/mac-1QFL40HG.nix), which isn't on
+    # non-interactive PATH.
+    antigravity-cli.mcpServers.engram = {
+      type = "stdio";
+      command = "/opt/homebrew/bin/engram";
+      args = [ "mcp" ];
+    };
+
     starship.settings.custom.gcloud = {
       command = "echo $PROJECT_NAME";
       when = ''[ -n "$PROJECT_NAME" ]'';
@@ -216,6 +226,8 @@ in
           "mcp__glean__*"
           "mcp__firehydrant__*"
           "mcp__plugin_aic-ai_firehydrant__*"
+          "mcp__engram__*"
+          "mcp__plugin_engram_engram__*"
         ];
         # claude-work-guard keeps work data (engram projects, vault folders, repos) out of Claude Code.
         hooks.PreToolUse = [{
@@ -224,6 +236,8 @@ in
         }];
         enabledPlugins = {
           "aic-ai@aic-ai" = true;
+          # Local memory. Personal machines use the claude.ai connector (personal.nix).
+          "engram@engram" = true;
           "polaris@polaris" = true;
         };
       };
@@ -231,6 +245,7 @@ in
 
     pi-coding-agent = {
       settings = {
+        packages = [ "npm:gentle-engram" ];
         # After omlx (mkBefore, in the host file) in pi's model picker.
         enabledModels = lib.mkOrder 1200 (pi.mkEnabledModels [ "polaris" ] { inherit polaris; });
         # The Smart aliases name their own level; match it instead of the global medium.

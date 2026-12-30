@@ -71,6 +71,7 @@ Strong criteria — loop independently. Weak criteria ("make it work") — const
 - **The Ledger:** All docs and architectural truths in Obsidian vault at `~/Documents/second_brain/`. Don't clutter workspace.
 - **Discipline:** Don't begin work or mark tasks `in_progress` until both agreed on plan.
 - **Memory:** Session start — call `mem_search` with keywords from user's first message to surface prior context. Call `mem_save` after every decision, bugfix, pattern, or architecture finding — not just session end.
+- **Which engram:** `mem_*` tools exist only on the work Mac; there, use only them, never the claude.ai Engram connector. Everywhere else, always use the connector: `search` wherever instructions say `mem_search`, `append_messages` wherever they say `mem_save`. These rules are the standing request to save; don't wait to be asked.
 - **Vault first:** Before asking user about prior work, conventions, or past decisions, search engram (`mem_search`), then the vault via `obsidian_rag_query`. Vault `engram/` folder is a read-only mirror of engram — never edit it. Layout: `reference/VAULT_CONVENTIONS.md`.
 - **Skills:** Before non-trivial task, check for applicable skill via Skill tool. Skill applies — invoke before any other action.
 

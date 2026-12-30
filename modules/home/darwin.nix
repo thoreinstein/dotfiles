@@ -2,10 +2,7 @@
 # Linux host can import it as is.
 { lib, pkgs, ... }:
 {
-  imports = [
-    ./engram-vault-sync.nix
-    ./raycast.nix
-  ];
+  imports = [ ./raycast.nix ];
 
   home = {
     packages = with pkgs; [
@@ -27,14 +24,6 @@
   launchd.agents.gpg-agent.enable = lib.mkForce false;
 
   programs = {
-    # Installed via Homebrew (modules/darwin/homebrew.nix), which isn't on
-    # non-interactive PATH.
-    antigravity-cli.mcpServers.engram = {
-      type = "stdio";
-      command = "/opt/homebrew/bin/engram";
-      args = [ "mcp" ];
-    };
-
     # Temporary: atuin 18.24.4 fails its own e2e_ai_sessions tests on darwin
     # (hydra's aarch64-darwin build is red, so there is no cached stock build
     # either). Skipping the check phase changes the derivation hash, which

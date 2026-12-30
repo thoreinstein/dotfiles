@@ -33,7 +33,7 @@ Before the first switch:
 
 1. Check `brew list` on a Mac that already has Homebrew. `homebrew.onActivation.cleanup = "zap"` removes undeclared brews and casks, with their data. Declare or back up what you want to keep.
 2. Make sure the Mac can reach GitHub over SSH. The clone below and the `thoreinstein-plugins` marketplace both use `git@github.com`.
-3. Create this Mac's own vault: `mkdir -p ~/Documents/second_brain`. The engram launchd agents write there. (`make bootstrap` does this for you.)
+3. Create this Mac's own vault: `mkdir -p ~/Documents/second_brain`. obsidian-mcp reads it, and on the work Mac the engram launchd agents write there. (`make bootstrap` does this for you.)
 
 Apply the config:
 
@@ -159,7 +159,8 @@ dotfiles/
 │       ├── starship.nix   # Prompt
 │       ├── ghostty.nix    # Terminal
 │       ├── bin.nix        # Custom scripts (ts, ghclone)
-│       ├── engram-vault-sync.nix  # Engram vault sync launchd agents
+│       ├── engram-vault-sync.nix  # Engram vault sync launchd agents (work only)
+│       ├── personal.nix   # Personal machines only (claude.ai Engram connector)
 │       ├── claude.nix     # Claude Code
 │       ├── mcp.nix        # MCP server files
 │       ├── work.nix       # Work-only config, imported by the MacBook

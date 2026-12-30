@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 let
   # Claude's Bash commands don't run direnv's prompt hook, so a directory's .envrc (mise tools,
   # env vars) never loads. Claude sources $CLAUDE_ENV_FILE before every command and clears it on
@@ -70,7 +70,7 @@ in
         # prefixes (`gh pr *` includes merge, `git branch *` includes -D, `find *`
         # includes -exec/-delete, `cat *` reads anything) stay out.
         # The exception is MCP servers trusted with every tool, writes included (codegraph,
-        # obsidian, engram, exa, fetch): their wildcards below allow all of them.
+        # obsidian, exa, fetch, and engram in work.nix): their wildcards below allow all of them.
         allow = [
           "Bash(gh pr view *)"
           "Bash(gh pr list *)"
@@ -93,8 +93,6 @@ in
           "mcp__fetch__*"
           "mcp__sequential-thinking__sequentialthinking"
           "mcp__exa__*"
-          "mcp__engram__*"
-          "mcp__plugin_engram_engram__*"
           # Read tools only; the plugin's write tools (merge_pull_request, push_files,
           # create/delete_repository, issue_write, ...) go through the normal prompt.
           "mcp__plugin_github_github__get_commit"
@@ -143,7 +141,7 @@ in
         PreCompact = [{
           hooks = [{
             type = "agent";
-            prompt = "Conversation about to be compacted. Save current working context to Engram before it's lost. Steps: 1) Call mem_session_summary with current goal, what's been discovered/accomplished, what's in progress, and next steps. 2) Call mem_save for any decisions, bugfixes, or patterns found this session that haven't been saved yet. Be specific — future sessions need enough context to resume without asking what was happening.";
+            prompt = "Conversation about to be compacted. Save current working context to Engram before it's lost. Steps: 1) Call mem_session_summary with current goal, what's been discovered/accomplished, what's in progress, and next steps. 2) Call mem_save for any decisions, bugfixes, or patterns found this session that haven't been saved yet. Be specific — future sessions need enough context to resume without asking what was happening. If the mem_* tools don't exist, save the same content with the claude.ai Engram connector's append_messages tool instead.";
             timeout = 45;
           }];
         }];
@@ -162,7 +160,8 @@ in
         "typescript-lsp@claude-plugins-official" = true;
         "obsidian-rag@thoreinstein-plugins" = false;
         "claude-md-management@claude-plugins-official" = true;
-        "engram@engram" = true;
+        # false, not absent: mutableSettings would keep an old true. work.nix turns it on.
+        "engram@engram" = lib.mkDefault false;
         "claude-notifications-go@claude-notifications-go" = true;
         "claude-hud@claude-hud" = true;
       };

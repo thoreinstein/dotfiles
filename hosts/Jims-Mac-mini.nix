@@ -43,7 +43,10 @@ let
   '';
 in
 {
-  imports = [ ../modules/home/officebar.nix ];
+  imports = [
+    ../modules/home/officebar.nix
+    ../modules/home/personal.nix
+  ];
 
   # Read by the MCP HTTP wrappers above.
   sops.secrets = {

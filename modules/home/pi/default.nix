@@ -70,7 +70,6 @@ in
         "npm:@juicesharp/rpiv-ask-user-question"
         "npm:@narumitw/pi-starship"
         "npm:@nicknisi/pi-handoff"
-        "npm:gentle-engram"
         "npm:pi-background-tasks"
         "npm:pi-ci-status"
         "npm:pi-rewind"
