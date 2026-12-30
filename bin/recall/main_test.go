@@ -193,3 +193,22 @@ func TestRelevant(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
+
+func TestDropWorkDataWithoutGuard(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	hits := []hit{{key: "a", project: "dotfiles"}, {key: "b", path: "working/x.md"}, {key: "c"}}
+	if got := dropWorkData(hits, "/"); len(got) != len(hits) {
+		t.Errorf("no guard installed: kept %d of %d hits", len(got), len(hits))
+	}
+}
+
+func TestDropWorkDataWithBrokenGuard(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude-work-guard"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if got := dropWorkData([]hit{{key: "a", project: "dotfiles"}}, "/"); len(got) != 0 {
+		t.Errorf("broken guard: kept %d hits, want 0", len(got))
+	}
+}

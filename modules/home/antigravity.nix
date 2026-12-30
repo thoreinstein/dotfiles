@@ -7,6 +7,11 @@ let
     "---\nname: ${name}\n" + lib.removePrefix "---\n" (builtins.readFile file);
 in
 {
+  # Option so work.nix can add its own hook.
+  imports = [{
+    options.antigravityHooks = lib.mkOption { type = with lib.types; attrsOf anything; };
+  }];
+
   # Personal Antigravity CLI setup. Work MCPs and skills (modules/home/work.nix)
   # stay out for the same reason as Claude Code: work sessions run in pi.
   programs.antigravity-cli = {
@@ -101,7 +106,8 @@ in
   # handlers in { matcher, hooks }. Hook processes run in ~/.gemini/config
   # with a minimal PATH when spawned by the daemon, so use profile paths and read
   # cwd from the stdin JSON payload.
-  home.file.".gemini/config/hooks.json".text = builtins.toJSON {
+  home.file.".gemini/config/hooks.json".text = builtins.toJSON config.antigravityHooks;
+  antigravityHooks = {
     agent-resume = {
       SessionStart = [
         {
@@ -125,19 +131,6 @@ in
             {
               type = "command";
               command = "${userBin}/git-bypass-guard";
-            }
-          ];
-        }
-      ];
-    };
-    work-guard = {
-      PreToolUse = [
-        {
-          matcher = "*";
-          hooks = [
-            {
-              type = "command";
-              command = "${userBin}/claude-work-guard";
             }
           ];
         }

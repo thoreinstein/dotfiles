@@ -136,6 +136,11 @@ in
         runtimeInputs = [ fzf coreutils gawk ];
         text = builtins.readFile ../../bin/.bin/gauth;
       })
+      (writeShellApplication {
+        name = "claude-work-guard";
+        runtimeInputs = [ jq gnugrep coreutils ];
+        text = builtins.readFile ../../bin/.bin/claude-work-guard;
+      })
     ];
 
     # nix-darwin's per-user profile (/etc/profiles/per-user/<user>) links only
@@ -169,6 +174,12 @@ in
       StandardErrorPath = "${homeDirectory}/.cache/wb-factory-doctor.log";
     };
   };
+
+  # Same guard as Claude Code's below.
+  antigravityHooks.work-guard.PreToolUse = [{
+    matcher = "*";
+    hooks = [{ type = "command"; command = "/etc/profiles/per-user/${username}/bin/claude-work-guard"; }];
+  }];
 
   mcpServers = {
     jira = {
@@ -206,6 +217,11 @@ in
           "mcp__firehydrant__*"
           "mcp__plugin_aic-ai_firehydrant__*"
         ];
+        # claude-work-guard keeps work data (engram projects, vault folders, repos) out of Claude Code.
+        hooks.PreToolUse = [{
+          matcher = "Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|mcp__engram__.*|mcp__plugin_engram_engram__.*|mcp__obsidian-mcp__.*";
+          hooks = [{ type = "command"; command = "claude-work-guard"; }];
+        }];
         enabledPlugins = {
           "aic-ai@aic-ai" = true;
           "polaris@polaris" = true;

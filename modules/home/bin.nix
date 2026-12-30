@@ -12,11 +12,6 @@
       text = builtins.readFile ../../bin/.bin/codegraph-nudge;
     })
     (pkgs.writeShellApplication {
-      name = "claude-work-guard";
-      runtimeInputs = with pkgs; [ jq gnugrep coreutils ];
-      text = builtins.readFile ../../bin/.bin/claude-work-guard;
-    })
-    (pkgs.writeShellApplication {
       name = "git-bypass-guard";
       runtimeInputs = with pkgs; [ jq gnugrep gnused ];
       text = builtins.readFile ../../bin/.bin/git-bypass-guard;
@@ -33,7 +28,7 @@
       text = builtins.readFile ../../bin/.bin/now-playing;
     })
     # Standard library only, so no vendor hash; `go test` runs during the build.
-    # engram, node and claude-work-guard come from PATH at run time.
+    # engram, node and claude-work-guard (work.nix) come from PATH at run time.
     (pkgs.buildGoModule {
       pname = "recall";
       version = "0.1.0";

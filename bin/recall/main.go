@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -394,8 +395,12 @@ func joinWords(s, line string) string {
 // dropWorkData keeps work content out of Claude Code by asking
 // claude-work-guard about each hit, as if Claude had called the matching
 // tool. One source of truth for what counts as work data. If the guard
-// can't run, everything is dropped.
+// can't run, everything is dropped. Only the work Mac installs the guard;
+// elsewhere there is nothing to filter.
 func dropWorkData(hits []hit, cwd string) []hit {
+	if _, err := exec.LookPath("claude-work-guard"); errors.Is(err, exec.ErrNotFound) {
+		return hits
+	}
 	keep := make([]bool, len(hits))
 	var wg sync.WaitGroup
 	for i, h := range hits {
