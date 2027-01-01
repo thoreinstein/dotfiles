@@ -7,7 +7,7 @@ let
     version = "1.0.0";
     src = ../../raycast/tmux-sessions;
     nodejs = pkgs.nodejs_24;
-    npmDepsHash = "sha256-klyuo4TFu1U+ok533z88IbiMi2qTp0Yg/l2DB6ZPotk=";
+    npmDepsHash = "sha256-THYYsGAVfHbfA4Qe2uZHv+y87LsJKTwTftp2bbCib1k=";
     dontNpmBuild = true;
     installPhase = ''
       runHook preInstall
